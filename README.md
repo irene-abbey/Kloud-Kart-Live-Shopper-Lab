@@ -38,6 +38,7 @@ A streaming pipeline that loads Kloud Kart's shopper events into PostgreSQL with
 
 ## Running it
 
+- **Start the containers:** `docker compose up -d` (add `--profile alerts` for the alert inbox).
 - **Start the job** (leave the window open): `docker compose exec spark spark-submit /opt/kloudkart/jobs/stream_events.py`
 - **Start the alert** (second window): `docker compose exec spark python3 /opt/kloudkart/jobs/freshness_alert.py`
 - **Run the feed:** `docker compose exec spark python3 /opt/kloudkart/event_generator.py --cohort cohort_1 --out /opt/kloudkart/landing --minutes 10`
@@ -58,3 +59,14 @@ Versions: Python and every library inside the Spark container are pinned in `.py
 ## Tested on
 
 - Official runs on 16 December 2026, on commit `82d783e`, from a clean start: a 10-minute feed (cohort `cohort_1`, 199 files, 15,557 rows), a re-upload of 99 files, `reconcile.py` (7 of 7 checks passed: 23,233 rows read = 15,287 loaded + 7,858 duplicates + 88 quarantined) and the load test at 160 to 1,000 events a second. Windows laptop, Docker Desktop, Spark container at 2 CPUs and 4 GB. Later commits add the scoreboard versioning for the Drill 2 switch-over and the documents; they do not change how events are loaded.
+## Submission check
+
+Checked with a repository linter built from AmaliTech's sloppiness reviews (`de-submission-gate`, `--lab de05`). Every failure was fixed except these, each explained:
+
+- **No runner or stage order (S1):** this lab has one long-running streaming job, `jobs/stream_events.py`, not a sequence of stages; the runbook gives the start order of the job and the alert.
+- **Rates without a low-count flag (C2):** the flagged files use rate to mean events per second in the load test and the generator, not a conversion rate.
+- **No `runbooks/recovery.md` (L1):** the brief names the runbook `runbooks/runbook.md`.
+- **Measurement file not found by name (Q8):** the measurements are in `docs/latency_report.md`, with the Target, Method, Results, Before / after and Caveats headings.
+- **Dependencies not locked (X6):** `requirements.txt` is the Spark container's full `pip list --format=freeze` (7 packages); Spark itself comes from the pinned image.
+- **Bundle files:** `event_generator.py`, `docker-compose.yml` and `spark/Dockerfile` are the lab's own and kept unchanged, so the flags on them (R8, P5, D4, DOC2, DOC4, DOC7, DOC15, X7, L3) stay; container limits stay at the brief's 2 CPUs and 4 GB.
+- **Empty input check (D2):** `stream_events.py` skips empty batches and quarantines every row that fails a check before anything is written; the rules are in `jobs/clean.py`.

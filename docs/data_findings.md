@@ -2,15 +2,19 @@
 
 ## Summary
 
-The feed is usable, but not as it arrives: 10 problems would change Nana's numbers if loaded as sent, and 3 things that look wrong are not. In the official 10-minute run, 199 files carried 15,557 rows. Every row is accounted for:
+The feed is usable, but not as it arrives: 10 problems would change Nana's numbers if loaded as sent, and 3 things that look wrong are not. Every row sent is accounted for (Reconciliation, below).
+
+Counts below are from that official run (cohort `cohort_1`, 16 December 2026) unless a finding says otherwise. Findings are ranked by the risk to Nana's trust in the purchase numbers.
+
+## Reconciliation
+
+In the official 10-minute run, 199 files carried 15,557 rows:
 
 - 15,287 loaded as shopper events;
 - 182 skipped as duplicates (128 exact copies, 51 copies under a recycled event_id, 3 copies differing only in an extra column);
 - 88 quarantined, kept whole with a reason (48 unreadable times, 40 rows cut short).
 
-15,287 + 182 + 88 = 15,557. The re-upload then sent 7,676 rows again in 99 files; all 7,676 were recognised as duplicates and nothing changed.
-
-Counts below are from that official run (cohort `cohort_1`, 16 December 2026) unless a finding says otherwise. Findings are ranked by the risk to Nana's trust in the purchase numbers.
+15,287 + 182 + 88 = 15,557. The re-upload then sent 7,676 rows again in 99 files; all 7,676 were skipped as duplicates and nothing changed: 23,233 rows read = 15,287 + 7,858 + 88. `reconcile.py` checks these sums after every run.
 
 ## Findings
 
@@ -70,12 +74,12 @@ Counts below are from that official run (cohort `cohort_1`, 16 December 2026) un
 - **Effect if uncaught:** the scoreboard credits views and purchases to the wrong category.
 - **Decision:** category taken from the product's known category (`settings.PRODUCT_CATEGORY`), noted as category corrected. To confirm with the product team.
 
-### 9. Missing or unknown products and sessions
+### 9. Missing or unknown products, sessions and cities
 
-- **What:** 59 rows with no product_id, 48 with a product not in the catalogue (ids 50000 and up), 68 with no session_id, 81 with quantity 0 or negative.
+- **What:** 59 rows with no product_id, 48 with a product not in the catalogue (ids 50000 and up), 68 with no session_id, 81 with quantity 0 or negative, and 33 cities with a wrong region added (`Sunyani, Greater Accra`).
 - **How found:** counted empty and out-of-range values.
 - **Effect if uncaught:** funnel counts per product and per session become unreliable.
-- **Decision:** the event is kept (it still happened in its category); the value is left empty and noted.
+- **Decision:** the event is kept (it still happened in its category); the value is left empty and noted. Wrong regions are removed and the city kept.
 
 ### 10. Files without a header, and an extra column
 
@@ -84,12 +88,11 @@ Counts below are from that official run (cohort `cohort_1`, 16 December 2026) un
 - **Effect if uncaught:** a reader told every file has a header loses each headerless file's first event; a fixed 12-column reader breaks on the extra column.
 - **Decision:** lines are read without assuming a header and header lines dropped; `ab_variant` kept when present.
 
-## Looks wrong, is not
+## Looked wrong, but is not
 
 - **Gaps in file numbers.** Each run skips its first number (`events_000001`). The generator's own totals match what landed (199 files, 15,557 rows), so no file is missing.
 - **Lagos.** 1,604 rows (10.3%) come from Lagos, priced in cedis, as regularly as Accra. Odd for a Ghanaian shop, but too steady to be an error; kept.
 - **Guests.** 6,573 loaded events (43%) have no customer_id. These are guests, not missing data.
-- **City regions.** 33 cities carry a wrong region (`Sunyani, Greater Accra`); the region is removed and the city kept.
 
 ## Could not verify
 
