@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS scoreboard (
     PRIMARY KEY (category, minute_start)
 );
 
+-- What Nana's analysts query for the live scoreboard. Switched to a new
+-- scoreboard table in one statement once that table is proven (runbook, section 7).
+CREATE OR REPLACE VIEW scoreboard_live AS SELECT * FROM scoreboard;
+
 -- One row per micro-batch of each query: what came in, what went where, and
 -- how long the newest file waited. Latency, the freshness alert and the load
 -- test all read this table.

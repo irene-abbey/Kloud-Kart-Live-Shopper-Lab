@@ -195,15 +195,16 @@ def write_scoreboard(batch: DataFrame, batch_id: int) -> None:
         return
     with db.connect() as conn, conn.cursor() as cur:
         cur.executemany(
-            "INSERT INTO scoreboard (category, minute_start, views, cart_adds, purchases) VALUES (%s, %s, %s, %s, %s) "
+            f"INSERT INTO {settings.SCOREBOARD_TABLE} (category, minute_start, views, cart_adds, purchases) "
+            "VALUES (%s, %s, %s, %s, %s) "
             "ON CONFLICT (category, minute_start) DO UPDATE SET views = EXCLUDED.views, "
             "cart_adds = EXCLUDED.cart_adds, purchases = EXCLUDED.purchases, updated_at = clock_timestamp()",
             rows,
         )
         cur.execute(
             "INSERT INTO batch_log (query_name, batch_id, files, rows_read, rows_loaded, rows_duplicate, "
-            "rows_quarantined, started_at) VALUES ('scoreboard', %s, 0, %s, %s, 0, 0, %s) ON CONFLICT DO NOTHING",
-            (batch_id, len(rows), len(rows), started),
+            "rows_quarantined, started_at) VALUES (%s, %s, 0, %s, %s, 0, 0, %s) ON CONFLICT DO NOTHING",
+            (settings.SCOREBOARD_TABLE, batch_id, len(rows), len(rows), started),
         )
 
 
@@ -216,6 +217,10 @@ def main() -> int:
     )
     spark.sparkContext.setLogLevel("WARN")
     os.makedirs(settings.ACCEPTED_DIR, exist_ok=True)
+    if settings.SCOREBOARD_VERSION > 1:
+        # A new scoreboard version gets its own table, shaped like the first.
+        with db.connect() as conn, conn.cursor() as cur:
+            cur.execute(f"CREATE TABLE IF NOT EXISTS {settings.SCOREBOARD_TABLE} (LIKE scoreboard INCLUDING ALL)")
     raw = (
         read_landing(spark)
         .writeStream.queryName("raw_events")
@@ -229,7 +234,7 @@ def main() -> int:
         .writeStream.queryName("scoreboard")
         .outputMode("update")
         .foreachBatch(write_scoreboard)
-        .option("checkpointLocation", os.path.join(settings.CHECKPOINT_DIR, "scoreboard"))
+        .option("checkpointLocation", os.path.join(settings.CHECKPOINT_DIR, settings.SCOREBOARD_TABLE))
         .trigger(processingTime=settings.SCOREBOARD_TRIGGER)
         .start()
     )

@@ -25,7 +25,14 @@ SCOREBOARD_TRIGGER = os.environ.get("SCOREBOARD_TRIGGER", "20 seconds")
 # Measured in the feed: 94.5% of events land within 30 seconds, the late ones
 # within 25 minutes, and 0.4% hours later (see docs/data_findings.md, finding 4).
 LATE_THRESHOLD = "30 minutes"
-SCOREBOARD_WINDOW = "1 minute"
+SCOREBOARD_WINDOW = os.environ.get("SCOREBOARD_WINDOW", "1 minute")
+
+# Scoreboard version. A change to how the scoreboard is counted cannot reuse the
+# old checkpoint, so each version gets its own checkpoint and table; readers use
+# the scoreboard_live view, which is switched to the new table once it is proven
+# (runbooks/runbook.md, section 7). Version 1 keeps the original names.
+SCOREBOARD_VERSION = int(os.environ.get("SCOREBOARD_VERSION", "1"))
+SCOREBOARD_TABLE = "scoreboard" if SCOREBOARD_VERSION == 1 else f"scoreboard_v{SCOREBOARD_VERSION}"
 
 # Freshness: Nana's limit from file landing to rows being queryable.
 FRESHNESS_LIMIT_SECONDS = 30

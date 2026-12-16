@@ -39,11 +39,12 @@ def count_landing() -> tuple[int, int]:
 
 SCOREBOARD_GAPS = f"""
 WITH raw AS (
-    SELECT category, date_trunc('minute', event_time) AS minute_start, count(*) AS n,
+    SELECT category, date_bin(interval '{settings.SCOREBOARD_WINDOW}', event_time, timestamptz '2000-01-01')
+               AS minute_start, count(*) AS n,
            count(*) FILTER (WHERE event_time < landed_at - interval '{settings.LATE_THRESHOLD}') AS late
     FROM shopper_events GROUP BY 1, 2
 ), board AS (
-    SELECT category, minute_start, views + cart_adds + purchases AS n FROM scoreboard
+    SELECT category, minute_start, views + cart_adds + purchases AS n FROM {settings.SCOREBOARD_TABLE}
 )
 SELECT
     count(*) FILTER (WHERE coalesce(board.n, 0) > coalesce(raw.n, 0)) AS minutes_over,
@@ -67,7 +68,7 @@ def main() -> int:
         events, quarantine_rows = cur.fetchone()
         cur.execute(SCOREBOARD_GAPS)
         minutes_over, events_short, minutes_unexplained, events_late = cur.fetchone()
-        cur.execute("SELECT coalesce(sum(views + cart_adds + purchases), 0) FROM scoreboard")
+        cur.execute(f"SELECT coalesce(sum(views + cart_adds + purchases), 0) FROM {settings.SCOREBOARD_TABLE}")
         board_total = cur.fetchone()[0]
 
     checks = [
