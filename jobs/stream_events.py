@@ -19,9 +19,12 @@ where the last committed batch ended (runbooks/runbook.md).
 import hashlib
 import json
 import os
+import signal
 import sys
+import threading
 from datetime import datetime, timezone
 
+from pyspark.errors import StreamingQueryException
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
@@ -223,10 +226,17 @@ def main() -> int:
         .start()
     )
     print(f"Started raw_events ({raw.id}) and scoreboard ({board.id}). Ctrl+C to stop.", flush=True)
+    # Ctrl+C (or docker stop) asks for a clean stop: finish waiting, then stop both
+    # queries. Spark's own Ctrl+C handler would cancel jobs mid-call and print errors.
+    stop_requested = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop_requested.set())
     try:
-        spark.streams.awaitAnyTermination()
-    except KeyboardInterrupt:
-        print("Stopping both queries.", flush=True)
+        while not stop_requested.is_set() and not spark.streams.awaitAnyTermination(2):
+            pass
+    except StreamingQueryException as error:
+        print(f"A query stopped with an error: {error}", file=sys.stderr)
+    print("Stopping both queries.", flush=True)
     for q in (raw, board):
         q.stop()
     failed = [q.name for q in (raw, board) if q.exception()]

@@ -84,3 +84,22 @@ CREATE TABLE IF NOT EXISTS alert_log (
     detail       text NOT NULL,
     sent_at      timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+
+-- One row per load-test step: the rate asked for, the rate the generator reached,
+-- what the raw query read, and how long files waited to become queryable.
+CREATE TABLE IF NOT EXISTS load_test_results (
+    step_id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    asked_rate       numeric(10, 1) NOT NULL,     -- events per second asked of the generator
+    generated_rate   numeric(10, 1) NOT NULL,     -- events per second it reached
+    rows_generated   integer NOT NULL,
+    rows_read        integer NOT NULL,            -- rows the raw query read in the window
+    files            integer NOT NULL,
+    batches          integer NOT NULL,
+    latency_p50_s    numeric(8, 1),
+    latency_p95_s    numeric(8, 1),
+    latency_max_s    numeric(8, 1),
+    backlog_files    integer NOT NULL,            -- files still waiting when the step ended
+    started_at       timestamptz NOT NULL,
+    ended_at         timestamptz NOT NULL,
+    note             text
+);
