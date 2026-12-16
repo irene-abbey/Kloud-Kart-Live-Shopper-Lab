@@ -1,0 +1,71 @@
+"""Settings for the Kloud Kart live shopper pipeline, kept in one place.
+
+Paths and database details come from the environment that docker-compose.yml
+sets from .env, so no password or machine-specific path is written in code.
+"""
+
+import os
+
+# Container-side folders (docker-compose.yml mounts them).
+LANDING_DIR = os.environ.get("LANDING_DIR", "/opt/kloudkart/landing")
+CHECKPOINT_DIR = os.environ.get("CHECKPOINT_DIR", "/opt/kloudkart/checkpoints")
+# Events newly loaded by the raw query, one file per batch, for the scoreboard
+# to count. Kept beside the checkpoints, so it moves with them.
+ACCEPTED_DIR = os.environ.get("ACCEPTED_DIR", os.path.join(CHECKPOINT_DIR, "accepted_events"))
+
+# How often each streaming query starts a round (a micro-batch).
+RAW_TRIGGER = os.environ.get("RAW_TRIGGER", "5 seconds")
+SCOREBOARD_TRIGGER = os.environ.get("SCOREBOARD_TRIGGER", "20 seconds")
+
+# Late data: how long the scoreboard keeps a minute open for late events.
+# Measured in the feed: 94.5% of events land within 30 seconds, the late ones
+# within 25 minutes, and 0.4% hours later (see docs/data_findings.md, finding 4).
+LATE_THRESHOLD = "30 minutes"
+SCOREBOARD_WINDOW = "1 minute"
+
+# Freshness: Nana's limit from file landing to rows being queryable.
+FRESHNESS_LIMIT_SECONDS = 30
+
+# The feed's columns, in the order the web team documents them.
+CORE_COLUMNS = [
+    "event_id",
+    "event_time",
+    "session_id",
+    "customer_id",
+    "product_id",
+    "category",
+    "event_type",
+    "quantity",
+    "unit_price",
+    "currency",
+    "device",
+    "city",
+]
+OPTIONAL_COLUMNS = ["ab_variant"]  # some batches carry it as a 13th column
+
+# Every spelling seen in the feed, reduced to three event types. The key is the
+# spelling in lower case with everything but letters removed.
+EVENT_TYPES = {
+    "view": "view",
+    "pageview": "view",
+    "productview": "view",
+    "addtocart": "cart_add",
+    "cartadd": "cart_add",
+    "purchase": "purchase",
+    "checkout": "purchase",
+}
+
+CATEGORIES = ["Phones and Accessories", "Appliances", "Fashion", "Groceries"]
+
+# Product catalogue learned from the feed's correctly spelled rows: every product
+# appears under exactly one category (finding 9). Used to correct misspelled or
+# wrong category text. To confirm with the product team.
+PRODUCT_CATEGORY = {
+    **{pid: "Phones and Accessories" for pid in range(9001, 9009)},
+    **{pid: "Appliances" for pid in range(9009, 9015)},
+    **{pid: "Fashion" for pid in range(9015, 9021)},
+    **{pid: "Groceries" for pid in range(9021, 9027)},
+}
+
+# Time formats seen in the feed (epoch milliseconds are handled separately).
+TIME_FORMATS = ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ssXXX", "dd/MM/yyyy HH:mm"]
