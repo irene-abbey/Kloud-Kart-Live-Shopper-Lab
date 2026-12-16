@@ -25,6 +25,15 @@ SCOREBOARD_WINDOW = "1 minute"
 
 # Freshness: Nana's limit from file landing to rows being queryable.
 FRESHNESS_LIMIT_SECONDS = 30
+# The alert's rules (docs/decisions, freshness ADR): check every 5 seconds, fire on
+# the first check over the limit, clear after 2 checks in a row under it, and
+# remind every 15 minutes while it stays over.
+ALERT_CHECK_SECONDS = 5
+ALERT_CLEAR_AFTER_CHECKS = 2
+ALERT_REMIND_MINUTES = 15
+ALERT_SMTP_HOST = os.environ.get("ALERT_SMTP_HOST", "mailpit")
+ALERT_SMTP_PORT = int(os.environ.get("ALERT_SMTP_PORT", "1025"))
+ALERT_TO = os.environ.get("ALERT_TO", "data-on-call@kloudkart.example")
 
 # The feed's columns, in the order the web team documents them.
 CORE_COLUMNS = [

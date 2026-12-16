@@ -74,3 +74,13 @@ SELECT query_name, batch_id, files, rows_read, committed_at,
        EXTRACT(EPOCH FROM committed_at - last_landed_at)  AS best_latency_s
 FROM batch_log
 WHERE first_landed_at IS NOT NULL;
+
+-- Every freshness alert sent: fired, reminder or cleared, with the delay that
+-- triggered it. The record that the alert worked, for the latency report.
+CREATE TABLE IF NOT EXISTS alert_log (
+    alert_id     bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    kind         text NOT NULL CHECK (kind IN ('fired', 'reminder', 'cleared')),
+    lag_seconds  numeric(10, 1) NOT NULL,
+    detail       text NOT NULL,
+    sent_at      timestamptz NOT NULL DEFAULT clock_timestamp()
+);
