@@ -1,6 +1,6 @@
 """Reconcile: prove that every landed row is accounted for, once.
 
-Counts the data lines in every file in the landing folder, then checks:
+Counts the data lines in every file in the landing folder and in the archive the\njob moves processed files to, then checks:
 1. every file has been processed (the batch log has read as many files);
 2. the rows the job read equal the data lines in the files;
 3. rows read = loaded + duplicates skipped + quarantined;
@@ -23,14 +23,17 @@ import settings
 
 
 def count_landing() -> tuple[int, int]:
-    """Files, and data lines (not headers, not blank), in the landing folder."""
+    """Files, and data lines (not headers, not blank), in the landing folder and its archive."""
     files = lines = 0
-    for entry in os.scandir(settings.LANDING_DIR):
-        if not (entry.name.startswith("events_") and entry.name.endswith(".csv")):
-            continue
-        files += 1
-        with open(entry.path, encoding="utf-8", errors="replace") as fh:
-            lines += sum(1 for line in fh if line.strip() and not line.startswith("event_id,"))
+    folders = [settings.LANDING_DIR, os.path.join(settings.ARCHIVE_DIR, "landing")]
+    for folder in folders:
+        for root, _, names in os.walk(folder):
+            for name in names:
+                if not (name.startswith("events_") and name.endswith(".csv")):
+                    continue
+                files += 1
+                with open(os.path.join(root, name), encoding="utf-8", errors="replace") as fh:
+                    lines += sum(1 for line in fh if line.strip() and not line.startswith("event_id,"))
     return files, lines
 
 
@@ -68,7 +71,7 @@ def main() -> int:
         board_total = cur.fetchone()[0]
 
     checks = [
-        ("every landed file processed", log_files == files, f"{files} files in the folder, {log_files} read"),
+        ("every landed file processed", log_files == files, f"{files} files landed, {log_files} read"),
         ("rows read = data lines in the files", read == lines, f"{lines} data lines, {read} read"),
         (
             "rows read = loaded + duplicates + quarantined",

@@ -58,6 +58,9 @@ def read_landing(spark: SparkSession) -> DataFrame:
     return (
         spark.readStream.format("text")
         .option("pathGlobFilter", "events_*.csv")
+        # Once a batch is committed, move its files out of the landing folder.
+        .option("cleanSource", "archive")
+        .option("sourceArchiveDir", os.path.join(settings.ARCHIVE_DIR, "landing"))
         .load(settings.LANDING_DIR)
         .select(
             "value",
@@ -81,8 +84,11 @@ def _write_accepted(batch_id: int, accepted: list[tuple]) -> None:
     the file already holds them; if it dies after the commit, the rerun loads none
     and must not replace the file with an empty one.
     """
-    path = os.path.join(settings.ACCEPTED_DIR, f"batch_{batch_id:09d}.json")
-    if os.path.exists(path):
+    name = f"batch_{batch_id:09d}.json"
+    path = os.path.join(settings.ACCEPTED_DIR, name)
+    # Once the scoreboard has counted a file, Spark moves it to the archive (same path below it).
+    archived = os.path.join(settings.ARCHIVE_DIR, "accepted", settings.ACCEPTED_DIR.lstrip("/"), name)
+    if os.path.exists(path) or os.path.exists(archived):
         return
     os.makedirs(settings.ACCEPTED_DIR, exist_ok=True)
     tmp = os.path.join(settings.ACCEPTED_DIR, f".batch_{batch_id:09d}.tmp")
@@ -165,6 +171,8 @@ def scoreboard_counts(spark: SparkSession) -> DataFrame:
     accepted = (
         spark.readStream.schema("event_id string, event_time timestamp, event_type string, category string")
         .option("pathGlobFilter", "batch_*.json")
+        .option("cleanSource", "archive")
+        .option("sourceArchiveDir", os.path.join(settings.ARCHIVE_DIR, "accepted"))
         .json(settings.ACCEPTED_DIR)
     )
     return (

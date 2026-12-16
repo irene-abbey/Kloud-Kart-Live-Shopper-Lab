@@ -12,6 +12,10 @@ CHECKPOINT_DIR = os.environ.get("CHECKPOINT_DIR", "/opt/kloudkart/checkpoints")
 # Events newly loaded by the raw query, one file per batch, for the scoreboard
 # to count. Kept beside the checkpoints, so it moves with them.
 ACCEPTED_DIR = os.environ.get("ACCEPTED_DIR", os.path.join(CHECKPOINT_DIR, "accepted_events"))
+# Processed files are moved here, so the folders Spark lists every round stay
+# small. Listing time grew with the number of files: 262 files took 2.7 s and
+# 1,260 took 4 to 7 s on the shared Windows folder (latency report, load test).
+ARCHIVE_DIR = os.environ.get("ARCHIVE_DIR", os.path.join(CHECKPOINT_DIR, "archive"))
 
 # How often each streaming query starts a round (a micro-batch).
 RAW_TRIGGER = os.environ.get("RAW_TRIGGER", "5 seconds")
@@ -26,10 +30,11 @@ SCOREBOARD_WINDOW = "1 minute"
 # Freshness: Nana's limit from file landing to rows being queryable.
 FRESHNESS_LIMIT_SECONDS = 30
 # The alert's rules (docs/decisions, freshness ADR): check every 5 seconds, fire on
-# the first check over the limit, clear after 2 checks in a row under it, and
+# the first check over the limit, clear after 12 checks (one minute) in a row
+# under it, so a delay hovering at the limit does not send a stream of alerts, and
 # remind every 15 minutes while it stays over.
 ALERT_CHECK_SECONDS = 5
-ALERT_CLEAR_AFTER_CHECKS = 2
+ALERT_CLEAR_AFTER_CHECKS = 12
 ALERT_REMIND_MINUTES = 15
 ALERT_SMTP_HOST = os.environ.get("ALERT_SMTP_HOST", "mailpit")
 ALERT_SMTP_PORT = int(os.environ.get("ALERT_SMTP_PORT", "1025"))
