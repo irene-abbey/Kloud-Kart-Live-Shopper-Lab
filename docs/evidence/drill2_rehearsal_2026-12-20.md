@@ -133,4 +133,13 @@ PASS  every scoreboard shortfall is an event over 30 minutes late  2666 event(s)
 7 passed, 0 failed.
 ```
 
-Version 1 caught up from 616,144 to 693,994 events, short only by events over 30 minutes late. The per-bin comparison against version 3 was first run with a fault in the query (it read `scoreboard_v2` whatever version was named); the result printed then, identical to version 2's, is not counted. Raw data alerts fired at 22:32:45 and 22:36:29 while no job was running (`alert_log` rows 24 and 25).
+Version 1 caught up from 616,144 to 693,994 events, short only by events over 30 minutes late. The per-bin comparison against version 3 was first run with a fault in the query (it read `scoreboard_v2` whatever version was named); that result, identical to version 2's, is not counted. Rerun with the fixed query at 23:39, after version 1 had caught up:
+
+```
+PS> Get-Content jobs\sql\compare_scoreboard_versions.sql | docker compose exec -T db psql -U kloudkart -d kloudkart -v new_board=scoreboard_v3
+ bins | bins_equal | bins_new_higher | bins_new_lower | bins_only_new | bins_excess_unexplained | bins_only_old | old_total | new_total
+------+------------+-----------------+----------------+---------------+-------------------------+---------------+-----------+-----------
+ 1185 |        197 |              29 |              0 |           959 |                       0 |             0 |    693993 |    696351
+```
+
+No 5-minute bin is lower in version 3, none exists only in version 1, and every higher bin is higher by no more than its own events over 30 minutes late: the switch-over, with the feed running, skipped and doubled nothing. Raw data alerts fired at 22:32:45 and 22:36:29 while no job was running (`alert_log` rows 24 and 25).
