@@ -35,7 +35,7 @@ Each step ran the generator at the asked rate for 2 minutes under its own cohort
 
 ### What Spark actually does in this job
 
-The raw query collects each micro-batch to the driver (`write_raw` calls `collect()`) and writes it with one PostgreSQL connection, row by row in Python. So for raw events Spark is a **file tracker** (which files are new, kept in its checkpoint) and a scheduler, not a parallel engine: the parsing rules run in Spark, the writing does not. Its one real service is the scoreboard: a windowed count per category and minute, with a 30-minute watermark and its state kept in the checkpoint across restarts. Most of each batch's 5 seconds is fixed cost: listing the folder, planning the job, starting tasks.
+The raw query collects each micro-batch to the driver (`write_raw` calls `collect()`) and writes it with one PostgreSQL connection: COPY into a temporary table, then one INSERT ... SELECT, in Python. So for raw events Spark is a **file tracker** (which files are new, kept in its checkpoint) and a scheduler, not a parallel engine: the parsing rules run in Spark, the writing does not. Its one real service is the scoreboard: a windowed count per category and minute, with a 30-minute watermark and its state kept in the checkpoint across restarts. Most of each batch's 5 seconds is fixed cost: listing the folder, planning the job, starting tasks.
 
 ## Decision
 

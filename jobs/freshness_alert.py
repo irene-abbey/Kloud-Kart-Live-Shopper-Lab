@@ -114,17 +114,24 @@ def notify(conn, check: str, kind: str, measure: float, detail: str) -> bool:
     return True
 
 
+def _mtime(entry) -> float | None:
+    """A file's modification time, or None if Spark archived it since the folder was listed."""
+    try:
+        return entry.stat().st_mtime
+    except FileNotFoundError:
+        return None
+
+
 def waiting_files(newest_committed) -> tuple[float, int]:
     """Seconds the oldest uncommitted landed file has waited, and how many files wait."""
     done_until = newest_committed.timestamp() if newest_committed else 0.0
-    waiting = [
-        entry.stat().st_mtime
+    times = [
+        _mtime(entry)
         for entry in os.scandir(settings.LANDING_DIR)
-        if entry.name.startswith("events_")
-        and entry.name.endswith(".csv")
-        # Spark records times to the millisecond; allow for the rounding.
-        and entry.stat().st_mtime > done_until + 0.002
+        if entry.name.startswith("events_") and entry.name.endswith(".csv")
     ]
+    # Spark records times to the millisecond; allow for the rounding.
+    waiting = [t for t in times if t is not None and t > done_until + 0.002]
     return (time.time() - min(waiting), len(waiting)) if waiting else (0.0, 0)
 
 
@@ -133,11 +140,12 @@ def waiting_handover(board_committed) -> tuple[float, int]:
     done_until = board_committed.timestamp() if board_committed else 0.0
     if not os.path.isdir(settings.ACCEPTED_DIR):
         return 0.0, 0
-    waiting = [
-        entry.stat().st_mtime
+    times = [
+        _mtime(entry)
         for entry in os.scandir(settings.ACCEPTED_DIR)
-        if entry.name.startswith("batch_") and entry.name.endswith(".json") and entry.stat().st_mtime > done_until
+        if entry.name.startswith("batch_") and entry.name.endswith(".json")
     ]
+    waiting = [t for t in times if t is not None and t > done_until]
     return (time.time() - min(waiting), len(waiting)) if waiting else (0.0, 0)
 
 
