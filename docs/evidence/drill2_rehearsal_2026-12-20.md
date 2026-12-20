@@ -92,3 +92,17 @@ PASS  every scoreboard shortfall is an event over 30 minutes late  2134 event(s)
 ```
 
 Version 1 did not count the 465 restored files a second time (its total is unchanged at 557,320): Spark skips files its checkpoint has already counted. It does list them every round, though.
+
+## Restored files afterwards (about 22:17)
+
+The version 2 job was stopped with Ctrl+C later (time not recorded); before the 500 step at about 22:05, `pgrep` showed one job:
+
+```
+PS> docker compose exec spark pgrep -af stream_events
+21700 /opt/java/openjdk/bin/java ... org.apache.spark.deploy.SparkSubmit /opt/kloudkart/jobs/stream_events.py
+21752 python3 /opt/kloudkart/jobs/stream_events.py
+PS> docker compose exec spark python3 /opt/kloudkart/jobs/restore_handover.py --back --dry-run
+Would move 0 counted handover file(s) back to the archive; 0 left for scoreboard.
+```
+
+The handover folder was empty: version 2 had archived the 465 files after counting them. (The first `--back` run, before a fix, stopped on Spark's binary checksum files in the checkpoint's log folder.)

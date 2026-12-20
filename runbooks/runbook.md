@@ -123,7 +123,7 @@ A change to how the scoreboard counts cannot reuse its checkpoint: the saved sta
    ```
    The old `scoreboard` table and its checkpoint stay as they are until the new version has run a full day, so the switch can be reversed by pointing the view back. The job never moves the view back on a restart.
 8. **From now on** every start of the job must include `-e SCOREBOARD_VERSION=2`.
-9. **To switch back** instead: point the view at `scoreboard` again (step 7, with `scoreboard`), stop version 2, confirm it has stopped (step 2), and start the job without `SCOREBOARD_VERSION`. Then return the restored handover files to the archive. Version 1 has already counted them and skips them, but lists them every round, which costs seconds each time (the log shows `Listed N file(s)`); `--back` moves only the files the running version's checkpoint has counted:
+9. **To switch back** instead: point the view at `scoreboard` again (step 7, with `scoreboard`), stop version 2, confirm it has stopped (step 2), and start the job without `SCOREBOARD_VERSION`. Then return any restored handover files still in the handover folder to the archive. Version 2 archives them itself once it has counted them, but if it was stopped before that, version 1 skips them (already counted) yet lists them every round, which costs seconds each time (the log shows `Listed N file(s)`); `--back` moves only the files the running version's checkpoint has counted, and moves nothing if there are none:
    ```
    docker compose exec spark python3 /opt/kloudkart/jobs/restore_handover.py --back --dry-run
    docker compose exec spark python3 /opt/kloudkart/jobs/restore_handover.py --back
