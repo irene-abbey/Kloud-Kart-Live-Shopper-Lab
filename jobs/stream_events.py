@@ -1,6 +1,7 @@
 """Kloud Kart live shopper pipeline: one Spark job, two streaming queries.
 
-raw_events  every few seconds, picks up the files that landed, checks every row,
+raw_events  every few seconds, picks up the files that landed (or, with SOURCE=kafka,
+            the messages that arrived on the topic), checks every row,
             and writes clean events, quarantined rows and a batch-log row to
             PostgreSQL in one transaction. Keys make a repeated write harmless.
             The events that were new to the table are also written, once, to
@@ -12,6 +13,8 @@ scoreboard  reads ACCEPTED_DIR and counts views, cart adds and purchases per
 
 Run inside the Spark container:
     docker compose exec spark spark-submit /opt/kloudkart/jobs/stream_events.py
+    docker compose exec -e SOURCE=kafka spark spark-submit /opt/kloudkart/jobs/stream_events.py   # the queue swap
+The tables are created at start if they do not exist (jobs/sql/schema.sql, safe to repeat).
 Stop with Ctrl+C. Progress is kept in CHECKPOINT_DIR, so a restart continues
 where the last committed batch ended (runbooks/runbook.md).
 """
@@ -70,6 +73,42 @@ def read_landing(spark: SparkSession) -> DataFrame:
     )
 
 
+def read_topic(spark: SparkSession) -> DataFrame:
+    """Every message on the topic: one feed row each, with the file it would have been in and its arrival time.
+
+    The same three columns as read_landing, so everything after the source is unchanged.
+    The message's broker timestamp is when it arrived on the topic, the queue's landing time.
+    """
+    return (
+        spark.readStream.format("kafka")
+        .option("kafka.bootstrap.servers", settings.KAFKA_BOOTSTRAP)
+        .option("subscribe", settings.KAFKA_TOPIC)
+        .option("startingOffsets", "earliest")
+        .option("includeHeaders", "true")
+        .load()
+        .select(
+            F.col("value").cast("string").alias("value"),
+            F.expr("cast(filter(headers, h -> h.key = 'batch_file')[0].value as string)").alias("source_file"),
+            F.col("timestamp").alias("landed_at"),
+        )
+    )
+
+
+def create_tables() -> None:
+    """Create every table and view the job writes, if missing. The script only creates, never drops."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sql", "schema.sql"), encoding="utf-8") as fh:
+        schema = fh.read()
+    with db.connect() as conn, conn.cursor() as cur:
+        cur.execute(schema)
+
+
+def raw_query_id() -> str:
+    """The raw query's id, from its checkpoint. It stays the same across restarts and changes when the
+    checkpoint is deleted, so it tells one numbering of batches from the next."""
+    with open(os.path.join(settings.RAW_CHECKPOINT, "metadata"), encoding="utf-8") as fh:
+        return json.loads(fh.readline())["id"][:8]
+
+
 def _copy(cur, table: str, columns: list[str], rows: list[tuple]) -> None:
     with cur.copy(f"COPY {table} ({', '.join(columns)}) FROM STDIN") as copy:
         for row in rows:
@@ -84,14 +123,16 @@ def _write_accepted(batch_id: int, accepted: list[tuple]) -> None:
     the file already holds them; if it dies after the commit, the rerun loads none
     and must not replace the file with an empty one.
     """
-    name = f"batch_{batch_id:09d}.json"
+    # Batch numbers restart at 0 when a checkpoint is deleted or a new source starts, so the
+    # name carries the query's id too: a new numbering can never match an old file.
+    name = f"batch_{batch_id:09d}_{raw_query_id()}.json"
     path = os.path.join(settings.ACCEPTED_DIR, name)
     # Once the scoreboard has counted a file, Spark moves it to the archive (same path below it).
     archived = os.path.join(settings.ARCHIVE_DIR, "accepted", settings.ACCEPTED_DIR.lstrip("/"), name)
     if os.path.exists(path) or os.path.exists(archived):
         return
     os.makedirs(settings.ACCEPTED_DIR, exist_ok=True)
-    tmp = os.path.join(settings.ACCEPTED_DIR, f".batch_{batch_id:09d}.tmp")
+    tmp = os.path.join(settings.ACCEPTED_DIR, f".{name}.tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
         fh.writelines(
             json.dumps(
@@ -217,15 +258,16 @@ def main() -> int:
     )
     spark.sparkContext.setLogLevel("WARN")
     os.makedirs(settings.ACCEPTED_DIR, exist_ok=True)
+    create_tables()
     if settings.SCOREBOARD_VERSION > 1:
         # A new scoreboard version gets its own table, shaped like the first.
         with db.connect() as conn, conn.cursor() as cur:
             cur.execute(f"CREATE TABLE IF NOT EXISTS {settings.SCOREBOARD_TABLE} (LIKE scoreboard INCLUDING ALL)")
+    source = read_topic(spark) if settings.SOURCE == "kafka" else read_landing(spark)
     raw = (
-        read_landing(spark)
-        .writeStream.queryName("raw_events")
+        source.writeStream.queryName("raw_events")
         .foreachBatch(write_raw)
-        .option("checkpointLocation", os.path.join(settings.CHECKPOINT_DIR, "raw_events"))
+        .option("checkpointLocation", settings.RAW_CHECKPOINT)
         .trigger(processingTime=settings.RAW_TRIGGER)
         .start()
     )

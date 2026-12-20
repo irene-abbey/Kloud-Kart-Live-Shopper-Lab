@@ -9,6 +9,14 @@ import os
 # Container-side folders (docker-compose.yml mounts them).
 LANDING_DIR = os.environ.get("LANDING_DIR", "/opt/kloudkart/landing")
 CHECKPOINT_DIR = os.environ.get("CHECKPOINT_DIR", "/opt/kloudkart/checkpoints")
+
+# Where the raw query reads from: the landing folder (default) or, for the queue
+# swap, a Kafka-API topic (docs/decisions, ADR-006). Each source has its own
+# checkpoint, because a position in a folder and a position in a topic differ.
+SOURCE = os.environ.get("SOURCE", "folder")
+KAFKA_BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP", "redpanda:9092")
+KAFKA_TOPIC = os.environ.get("KAFKA_TOPIC", "shopper-events")
+RAW_CHECKPOINT = os.path.join(CHECKPOINT_DIR, "raw_events" if SOURCE == "folder" else f"raw_events_{SOURCE}")
 # Events newly loaded by the raw query, one file per batch, for the scoreboard
 # to count. Kept beside the checkpoints, so it moves with them.
 ACCEPTED_DIR = os.environ.get("ACCEPTED_DIR", os.path.join(CHECKPOINT_DIR, "accepted_events"))
@@ -36,13 +44,16 @@ SCOREBOARD_TABLE = "scoreboard" if SCOREBOARD_VERSION == 1 else f"scoreboard_v{S
 
 # Freshness: Nana's limit from file landing to rows being queryable.
 FRESHNESS_LIMIT_SECONDS = 30
-# The alert's rules (docs/decisions, freshness ADR): check every 5 seconds, fire on
-# the first check over the limit, clear after 12 checks (one minute) in a row
-# under it, so a delay hovering at the limit does not send a stream of alerts, and
-# remind every 15 minutes while it stays over.
+# The alert's rules (ADR-004): check every 5 seconds, fire on the first check over
+# the limit, clear after 12 checks (one minute) in a row under it, so a delay
+# hovering at the limit does not send a stream of alerts, and remind every 15
+# minutes while it stays over.
 ALERT_CHECK_SECONDS = 5
 ALERT_CLEAR_AFTER_CHECKS = 12
 ALERT_REMIND_MINUTES = 15
+# The scoreboard writes every 20 seconds while events arrive; four missed rounds while raw
+# events are still committing means the scoreboard query has stopped.
+SCOREBOARD_STALE_SECONDS = 90
 ALERT_SMTP_HOST = os.environ.get("ALERT_SMTP_HOST", "mailpit")
 ALERT_SMTP_PORT = int(os.environ.get("ALERT_SMTP_PORT", "1025"))
 ALERT_TO = os.environ.get("ALERT_TO", "data-on-call@kloudkart.example")
