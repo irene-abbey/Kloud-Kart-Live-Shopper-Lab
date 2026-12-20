@@ -1,6 +1,6 @@
 # ADR-004: Alert when data stops being fresh, once, from outside the job, with one all-clear after a calm minute
 
-**Status:** accepted; revised on 20 December 2026: the alert runs in its own container, survives database and mail failures, and also watches the scoreboard, by the input waiting for it rather than the time since it last wrote
+**Status:** accepted; revised on 20 December 2026: the alert runs in its own container, survives database and mail failures, and also watches the scoreboard, by the input waiting for it rather than the time since it last wrote; revised again that evening: the raw-data check also reads every committed batch's delay, so a breach shorter than the check interval is not missed
 
 **Date:** 16 December 2026
 
@@ -14,7 +14,7 @@ Nana's freshness promise is 30 seconds from landing to queryable, and she wants 
 
 `jobs/freshness_alert.py` runs in its own container (`docker compose run -d --no-deps --name kloudkart_alert spark ...`), so killing the job's container does not kill it. Every 5 seconds it runs three checks:
 
-- **Raw data:** how long the oldest landed file has waited without being committed (files in the landing folder newer than the newest file in `batch_log`). Over 30 seconds, it fires.
+- **Raw data:** how long the oldest landed file has waited without being committed (files in the landing folder newer than the newest file in `batch_log`). Over 30 seconds, it fires. It also reads every raw batch committed since its last look (`batch_latency`) and fires if any took over 30 seconds from its oldest file landing to its commit. The waiting-file look alone missed short breaches: in the 550 and 600 load-test steps (worst 30.9 s and 34.8 s) and the cold 500 step (31.8 s) of 20 December, each batch over the limit committed between two 5-second looks, and `alert_log` has no raw-data alert for any of them. The committed-batch reading was tested on a test database (a 34.6-second batch caught; a 15-second batch, an older batch and a scoreboard batch ignored; a second look read nothing new). Its live demonstration that evening ran a 550 step with the job stopped, so the waiting-file look fired instead (`alert_log` rows 24 and 25); the committed-batch reading has not yet fired on the lab. It catches every breach, but only once the late batch commits; the waiting-file look still covers a job that has stopped and commits nothing.
 - **Scoreboard:** how long the oldest handover file (the events a raw batch has loaded and passes on to the scoreboard) has waited without a scoreboard commit after it. Over 90 seconds (four missed 20-second rounds), the board Nana watches has stopped.
 - **Database:** PostgreSQL cannot be reached, so nothing else can be checked; that is an alert of its own.
 
@@ -30,7 +30,7 @@ For each check:
 
 ## Alternatives considered
 
-- **Alert on each batch's measured latency.** Misses the worst case: a stopped job writes no batches, so nothing would ever fire.
+- **Alert on each batch's measured latency alone.** Misses the worst case: a stopped job writes no batches, so nothing would ever fire. Used together with the waiting-file look since 20 December, not instead of it.
 - **Scoreboard: time since its last commit, while raw batches commit** (the version until 20 December). It fired three times on 20 December with nothing wrong: at a start-up (the scoreboard's last commit was days old), during a re-upload of only duplicates (nothing new to count), and at a restart. A scoreboard with nothing to read is not stuck, so the check now measures input that is waiting. Since the change, the Drill 1 rehearsal and the load test sent no scoreboard alert.
 - **Run the alert in the job's container** (the first version). Drill 1 kills that container, and the alert would die with the job it watches. Moved out.
 - **Clear after 2 good checks** (the first version). During the load test the delay hovered at the limit and the alert fired and cleared three times in two minutes. Changed to one calm minute.

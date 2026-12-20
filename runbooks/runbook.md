@@ -100,10 +100,10 @@ A change to how the scoreboard counts cannot reuse its checkpoint: the saved sta
    docker compose exec spark pgrep -af stream_events
    ```
 3. **Make the code change** in `jobs/stream_events.py` or `jobs/settings.py`, and commit it.
-4. **Put the history back for the new version.** Spark moved every counted handover file to the archive; the new version must read them all:
+4. **Put the history back for the new version.** Spark moved every counted handover file to the archive; the new version must read them all. Give the script the new version's number: it moves back the files that version has not counted, which for a new version is all of them:
    ```
-   docker compose exec spark python3 /opt/kloudkart/jobs/restore_handover.py --dry-run
-   docker compose exec spark python3 /opt/kloudkart/jobs/restore_handover.py
+   docker compose exec -e SCOREBOARD_VERSION=2 spark python3 /opt/kloudkart/jobs/restore_handover.py --dry-run
+   docker compose exec -e SCOREBOARD_VERSION=2 spark python3 /opt/kloudkart/jobs/restore_handover.py
    ```
 5. **Start the job as the new version**, here version 2 (its table `scoreboard_v2` and checkpoint `checkpoints/scoreboard_v2` are created for it). Add `-e SCOREBOARD_WINDOW="5 minutes"` or similar only if the change is in a setting:
    ```
@@ -115,7 +115,7 @@ A change to how the scoreboard counts cannot reuse its checkpoint: the saved sta
    docker compose exec -e SCOREBOARD_VERSION=2 -e SCOREBOARD_WINDOW="5 minutes" spark python3 /opt/kloudkart/jobs/reconcile.py
    Get-Content jobs\sql\compare_scoreboard_versions.sql | docker compose exec -T db psql -U kloudkart -d kloudkart
    ```
-   Give `reconcile.py` the same `SCOREBOARD_WINDOW` as the job, or it compares 1-minute raw counts with the new board's longer windows. All 7 checks must pass against `scoreboard_v2`. The comparison sums the old board into the new windows: every window must match, or be higher by events the old board left out as over 30 minutes late (the query is written for a 5-minute change; edit its interval for another). Its total can be higher than the old board's by the very late events: the rebuild happens in one first round, before the late-data cut-off exists.
+   Give `reconcile.py` the same `SCOREBOARD_WINDOW` as the job, or it compares 1-minute raw counts with the new board's longer windows. All 7 checks must pass against `scoreboard_v2`. The comparison sums the old board into the new windows: every window must match, or be higher by no more than its own events over 30 minutes late (`bins_excess_unexplained` must be 0), which the old board left out (the query is written for a 5-minute change; edit its interval for another). Its total can be higher than the old board's by the very late events: the rebuild happens in one first round, before the late-data cut-off exists.
 7. **Switch readers over in one statement**, then confirm:
    ```
    docker compose exec db psql -U kloudkart -d kloudkart -c "create or replace view scoreboard_live as select * from scoreboard_v2"
@@ -123,7 +123,12 @@ A change to how the scoreboard counts cannot reuse its checkpoint: the saved sta
    ```
    The old `scoreboard` table and its checkpoint stay as they are until the new version has run a full day, so the switch can be reversed by pointing the view back. The job never moves the view back on a restart.
 8. **From now on** every start of the job must include `-e SCOREBOARD_VERSION=2`.
-9. **To switch back** instead: point the view at `scoreboard` again (step 7, with `scoreboard`), stop version 2, confirm it has stopped (step 2), and start the job without `SCOREBOARD_VERSION`. Then return any restored handover files still in the handover folder to the archive. Version 2 archives them itself once it has counted them, but if it was stopped before that, version 1 skips them (already counted) yet lists them every round, which costs seconds each time (the log shows `Listed N file(s)`); `--back` moves only the files the running version's checkpoint has counted, and moves nothing if there are none:
+9. **To switch back** instead: point the view at `scoreboard` again (step 7, with `scoreboard`), stop version 2 and confirm it has stopped (step 2). Events that arrived while version 1 was stopped were counted by version 2, which archived their handover files, so version 1 would never see them: put them back for version 1 first (without `SCOREBOARD_VERSION`, the script moves only the files version 1 has not counted), then start the job without `SCOREBOARD_VERSION` and reconcile once it has caught up:
+   ```
+   docker compose exec spark python3 /opt/kloudkart/jobs/restore_handover.py --dry-run
+   docker compose exec spark python3 /opt/kloudkart/jobs/restore_handover.py
+   ```
+   Then return any restored handover files still in the handover folder to the archive. Version 2 archives them itself once it has counted them, but if it was stopped before that, version 1 skips them (already counted) yet lists them every round, which costs seconds each time (the log shows `Listed N file(s)`); `--back` moves only the files the running version's checkpoint has counted, and moves nothing if there are none:
    ```
    docker compose exec spark python3 /opt/kloudkart/jobs/restore_handover.py --back --dry-run
    docker compose exec spark python3 /opt/kloudkart/jobs/restore_handover.py --back

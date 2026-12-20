@@ -3,7 +3,10 @@ can rebuild the whole history from the start (runbooks/runbook.md, section 7).
 
 Spark moves each handover file to the archive once the scoreboard has counted it.
 A new scoreboard version starts with a new checkpoint and reads the handover
-folder from the beginning, so it needs every file there. Only run this with the
+folder from the beginning, so it needs every file there. It moves only the files the
+version in SCOREBOARD_VERSION has not counted (its checkpoint's log): every file for a
+new version, and, when switching back to an older version, the files the newer one
+counted and archived while the older one was stopped. Only run this with the
 job stopped. Use --dry-run to see the count without moving anything.
 
     docker compose exec spark python3 /opt/kloudkart/jobs/restore_handover.py --dry-run
@@ -77,7 +80,12 @@ def main() -> int:
     if not os.path.isdir(archived):
         print(f"No archived handover files in {archived}.")
         return 0
+    # Only files this version has not counted: all of them for a new version (no checkpoint yet);
+    # for a version switched back to, the files the other version counted while it was stopped.
+    counted = counted_files(os.path.join(settings.CHECKPOINT_DIR, settings.SCOREBOARD_TABLE))
     names = sorted(n for n in os.listdir(archived) if n.startswith("batch_") and n.endswith(".json"))
+    already = sum(1 for n in names if n in counted)
+    names = [n for n in names if n not in counted]
     moved = skipped = 0
     for name in names:
         target = os.path.join(settings.ACCEPTED_DIR, name)
@@ -88,7 +96,10 @@ def main() -> int:
             os.replace(os.path.join(archived, name), target)
         moved += 1
     verb = "Would move" if args.dry_run else "Moved"
-    print(f"{verb} {moved} handover file(s) back to {settings.ACCEPTED_DIR}; {skipped} already there.")
+    print(
+        f"{verb} {moved} handover file(s) back to {settings.ACCEPTED_DIR} for {settings.SCOREBOARD_TABLE}; "
+        f"{skipped} already there; {already} already counted by it, left in the archive."
+    )
     return 0
 
 

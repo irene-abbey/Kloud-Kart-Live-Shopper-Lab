@@ -4,7 +4,10 @@ Every few seconds it runs three checks and emails the on-call inbox (Mailpit):
 
 - raw data: how long the oldest landed file has waited without being committed
   (files in the landing folder newer than the newest file in batch_log). Over
-  settings.FRESHNESS_LIMIT_SECONDS it fires.
+  settings.FRESHNESS_LIMIT_SECONDS it fires. Looking every few seconds can miss a
+  batch that ends only a few seconds over the limit between two looks, so the same
+  check also reads every raw batch committed since the last look (batch_latency) and
+  fires if any took longer than the limit from its oldest file landing to its commit.
 - scoreboard: how long the oldest handover file (the events each raw batch passes to
   the scoreboard) has waited without the scoreboard committing after it. Over
   settings.SCOREBOARD_STALE_SECONDS, the board Nana watches has stopped. Measuring
@@ -138,6 +141,30 @@ def waiting_handover(board_committed) -> tuple[float, int]:
     return (time.time() - min(waiting), len(waiting)) if waiting else (0.0, 0)
 
 
+def late_batches(conn, since):
+    """Raw batches committed after `since` whose oldest file waited over the limit, and the
+    newest commit time seen, so the next look starts where this one ended."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT batch_id, worst_latency_s, committed_at FROM batch_latency "
+            "WHERE query_name = %s AND committed_at > %s ORDER BY committed_at",
+            (settings.RAW_QUERY, since),
+        )
+        rows = cur.fetchall()
+    conn.commit()
+    late = [(batch, float(delay)) for batch, delay, _ in rows if delay > settings.FRESHNESS_LIMIT_SECONDS]
+    return late, (rows[-1][2] if rows else since)
+
+
+def database_now(conn):
+    """PostgreSQL's clock, so only batches committed after the alert started are read."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT clock_timestamp()")
+        now = cur.fetchone()[0]
+    conn.commit()
+    return now
+
+
 def read_state(conn):
     """(newest committed landed time, the scoreboard's last commit time), from batch_log."""
     with conn.cursor() as cur:
@@ -154,6 +181,7 @@ def read_state(conn):
 def main() -> int:
     raw, board, database = Check("raw data"), Check("scoreboard"), Check("database")
     conn = None
+    seen_until = None  # commit time of the newest raw batch already read
     print(f"Watching {settings.LANDING_DIR} every {settings.ALERT_CHECK_SECONDS} s. Ctrl+C to stop.", flush=True)
     try:
         while True:
@@ -161,6 +189,9 @@ def main() -> int:
                 if conn is None or conn.closed:
                     conn = db.connect()
                 newest, board_committed = read_state(conn)
+                if seen_until is None:
+                    seen_until = database_now(conn)
+                late, seen_until = late_batches(conn, seen_until)
                 database.update(False, 0, "", conn)
             except Exception as error:  # noqa: BLE001 - an unreachable database is itself the alert
                 if conn is not None and not conn.closed:
@@ -172,13 +203,26 @@ def main() -> int:
                 time.sleep(settings.ALERT_CHECK_SECONDS)
                 continue
             delay, files = waiting_files(newest)
-            raw.update(
-                delay > settings.FRESHNESS_LIMIT_SECONDS,
-                delay,
-                f"{files} landed file(s) are not yet queryable; the oldest has waited {delay:.0f} s, over the "
-                f"{settings.FRESHNESS_LIMIT_SECONDS} s limit.",
-                conn,
-            )
+            if delay > settings.FRESHNESS_LIMIT_SECONDS:
+                raw.update(
+                    True,
+                    delay,
+                    f"{files} landed file(s) are not yet queryable; the oldest has waited {delay:.0f} s, over the "
+                    f"{settings.FRESHNESS_LIMIT_SECONDS} s limit.",
+                    conn,
+                )
+            elif late:
+                worst = max(seconds for _, seconds in late)
+                raw.update(
+                    True,
+                    worst,
+                    f"{len(late)} batch(es) committed since the last check took over the "
+                    f"{settings.FRESHNESS_LIMIT_SECONDS} s limit from landing to queryable; the worst, batch "
+                    f"{max(late, key=lambda b: b[1])[0]}, took {worst:.0f} s.",
+                    conn,
+                )
+            else:
+                raw.update(False, delay, "", conn)
             board_delay, handovers = waiting_handover(board_committed)
             board.update(
                 board_delay > settings.SCOREBOARD_STALE_SECONDS,

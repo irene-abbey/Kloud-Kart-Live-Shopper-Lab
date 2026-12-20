@@ -106,3 +106,31 @@ Would move 0 counted handover file(s) back to the archive; 0 left for scoreboard
 ```
 
 The handover folder was empty: version 2 had archived the 465 files after counting them. (The first `--back` run, before a fix, stopped on Spark's binary checksum files in the checkpoint's log folder.)
+
+## Rerun with a live feed (22:42 to about 23:30), as version 3
+
+An 8-minute feed (`cohort_1_drill2`) started at 22:42:08 in its own container. Version 3 (5-minute windows, its own table and checkpoint) was used so the rebuild started from nothing. The version 1 job was found already stopped at 22:43:05 (`pgrep` printed nothing), so files waited from then until version 3 started.
+
+```
+PS> docker compose exec -e SCOREBOARD_VERSION=3 spark python3 /opt/kloudkart/jobs/restore_handover.py
+Moved 478 handover file(s) back to /opt/kloudkart/checkpoints/accepted_events for scoreboard_v3; 0 already there; 0 already counted by it, left in the archive.
+PS> docker compose exec -e SCOREBOARD_VERSION=3 -e SCOREBOARD_WINDOW="5 minutes" spark python3 /opt/kloudkart/jobs/reconcile.py
+PASS  every landed file processed                                  9680 files landed, 9680 read
+PASS  rows read = loaded + duplicates + quarantined                791225 = 696660 + 90524 + 4041
+PASS  every scoreboard shortfall is an event over 30 minutes late  308 event(s) short of 696660, 2677 late; scoreboard total 696352
+7 passed, 0 failed.
+PS> (view switched to scoreboard_v3: 1186 rows, 696352; switched back to scoreboard: 829 rows, 616144)
+```
+
+Switching back, version 1 had missed every event that arrived while it was stopped: version 3 had counted their handover files and archived them. `restore_handover.py` now moves back only the files the named version has not counted:
+
+```
+PS> docker compose exec spark python3 /opt/kloudkart/jobs/restore_handover.py
+Moved 15 handover file(s) back to /opt/kloudkart/checkpoints/accepted_events for scoreboard; 0 already there; 478 already counted by it, left in the archive.
+PS> docker compose exec spark python3 /opt/kloudkart/jobs/reconcile.py
+PASS  every landed file processed                                  9680 files landed, 9680 read
+PASS  every scoreboard shortfall is an event over 30 minutes late  2666 event(s) short of 696660, 2677 late; scoreboard total 693994
+7 passed, 0 failed.
+```
+
+Version 1 caught up from 616,144 to 693,994 events, short only by events over 30 minutes late. The per-bin comparison against version 3 was first run with a fault in the query (it read `scoreboard_v2` whatever version was named); the result printed then, identical to version 2's, is not counted. Raw data alerts fired at 22:32:45 and 22:36:29 while no job was running (`alert_log` rows 24 and 25).
