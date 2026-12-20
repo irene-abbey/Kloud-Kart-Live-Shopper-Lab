@@ -16,7 +16,9 @@ CHECKPOINT_DIR = os.environ.get("CHECKPOINT_DIR", "/opt/kloudkart/checkpoints")
 SOURCE = os.environ.get("SOURCE", "folder")
 KAFKA_BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP", "redpanda:9092")
 KAFKA_TOPIC = os.environ.get("KAFKA_TOPIC", "shopper-events")
-RAW_CHECKPOINT = os.path.join(CHECKPOINT_DIR, "raw_events" if SOURCE == "folder" else f"raw_events_{SOURCE}")
+# The raw query's name in batch_log and its checkpoint folder: raw_events, or raw_events_kafka.
+RAW_QUERY = "raw_events" if SOURCE == "folder" else f"raw_events_{SOURCE}"
+RAW_CHECKPOINT = os.path.join(CHECKPOINT_DIR, RAW_QUERY)
 # Events newly loaded by the raw query, one file per batch, for the scoreboard
 # to count. Kept beside the checkpoints, so it moves with them.
 ACCEPTED_DIR = os.environ.get("ACCEPTED_DIR", os.path.join(CHECKPOINT_DIR, "accepted_events"))

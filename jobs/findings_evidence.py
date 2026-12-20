@@ -57,27 +57,41 @@ def price_ghs(price: str, currency: str) -> Decimal | None:
     return value / 100 if currency == "GHp" else value if currency == "GHS" else None
 
 
-def official_files(cur, last_batch: int) -> tuple[set, int]:
+def official_files(cur, last_batch: int) -> tuple[dict, int]:
+    """{file name: landed time} of the files the official run loaded or quarantined rows from, and the rows it read.
+
+    Landed times come from the tables, which kept the time each file appeared in the landing
+    folder. The archived copies cannot give it: the archive is on another mount, so archiving
+    copies each file and its modification time becomes the time it was archived.
+    """
     cur.execute(
         "SELECT coalesce(sum(rows_read), 0), max(last_landed_at) FROM batch_log "
-        "WHERE query_name = 'raw_events' AND batch_id <= %s",
+        "WHERE query_name = 'raw_events' AND batch_id <= %s",  # the official run read the folder
         (last_batch,),
     )
     rows_read, last_landed = cur.fetchone()
     cur.execute(
-        "SELECT source_file FROM shopper_events WHERE landed_at <= %s "
-        "UNION SELECT source_file FROM quarantined_rows WHERE landed_at <= %s",
-        (last_landed, last_landed),
+        "SELECT source_file, min(landed_at) FROM (SELECT source_file, landed_at FROM shopper_events "
+        "UNION ALL SELECT source_file, landed_at FROM quarantined_rows) AS r WHERE landed_at <= %s GROUP BY 1",
+        (last_landed,),
     )
-    return {row[0] for row in cur.fetchall()}, rows_read
+    return dict(cur.fetchall()), rows_read
 
 
-def find_file(name: str) -> str | None:
+def all_files() -> dict:
+    """{file name: path} of every feed file in the landing folder and the archive."""
+    found = {}
     for folder in (settings.LANDING_DIR, os.path.join(settings.ARCHIVE_DIR, "landing")):
         for root, _, names in os.walk(folder):
-            if name in names:
-                return os.path.join(root, name)
-    return None
+            for name in names:
+                if name.startswith("events_") and name.endswith(".csv"):
+                    found[name] = os.path.join(root, name)
+    return found
+
+
+def digest(path: str) -> str:
+    with open(path, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
 
 
 def main() -> int:
@@ -85,29 +99,27 @@ def main() -> int:
     parser.add_argument("--last-batch", type=int, default=128, help="last raw batch of the official run")
     args = parser.parse_args()
     with db.connect() as conn, conn.cursor() as cur:
-        names, rows_read = official_files(cur, args.last_batch)
-
-    files = sorted((n for n in names if find_file(n)), key=lambda n: os.path.getmtime(find_file(n)))
-    seen_content, replayed, header_missing, extra_column = set(), [], 0, 0
+        landed_at, rows_read = official_files(cur, args.last_batch)
+    paths = all_files()
+    sent_once = sorted((n for n in landed_at if n in paths), key=lambda n: landed_at[n])
+    sent_digests = {digest(paths[n]): n for n in sent_once}
+    # The re-upload sent the same files again under new names; they loaded nothing, so the
+    # tables do not name them. They are the other files whose content matches a file sent once.
+    replayed = sorted(n for n, p in paths.items() if n not in landed_at and digest(p) in sent_digests)
+    header_missing = extra_column = 0
     rows = []  # (file, landed_at, fields, replayed)
-    for name in files:
-        path = find_file(name)
-        with open(path, "rb") as fh:
-            digest = hashlib.sha256(fh.read()).hexdigest()
-        is_replay = digest in seen_content
-        seen_content.add(digest)
-        if is_replay:
-            replayed.append(name)
-        landed = datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
-        with open(path, encoding="utf-8", newline="") as fh:
+    for name in sent_once + replayed:
+        is_replay = name in replayed
+        with open(paths[name], encoding="utf-8", newline="") as fh:
             lines = [line for line in csv.reader(fh) if any(field.strip() for field in line)]
         if lines and lines[0][:1] == ["event_id"]:
-            if len(lines[0]) == 13:
-                extra_column += not is_replay
+            extra_column += len(lines[0]) == 13 and not is_replay
             lines = lines[1:]
         else:
             header_missing += not is_replay
+        landed = landed_at.get(name) or landed_at[sent_digests[digest(paths[name])]]
         rows += [(name, landed, line, is_replay) for line in lines]
+    files = sent_once + replayed
 
     sent = [r for r in rows if not r[3]]
     print(
@@ -128,29 +140,52 @@ def main() -> int:
     print(f"\nPurchase value sent once, as cleaned: GHS {total:,.2f}")
 
     print("\n## Duplicates")
-    first_id, in_file_content = set(), {}
-    dup_exact = dup_recycled = dup_id = 0
+    names = {c.lower(): c for c in settings.CATEGORIES}
+
+    def loadable(f) -> bool:
+        """The checks clean.py makes before a row can load (anything else is quarantined)."""
+        if len(f) not in (12, 13) or not re.fullmatch(r"e-[0-9a-f]+", f[0].strip()):
+            return False
+        if event_time(f[1].strip())[1] is None or re.sub("[^a-z]", "", f[6].lower()) not in settings.EVENT_TYPES:
+            return False
+        product = int(f[4]) if f[4].strip().isdigit() else None
+        return product in settings.PRODUCT_CATEGORY or f[5].strip().lower().replace("&", "and") in names
+
+    loaded_ids = set()
+    dup_exact = dup_recycled = dup_other = double_loaded = 0
     dup_value = Decimal(0)
+    by_file = {}
     for name, _, f, _ in sent:
-        if len(f) < 12:
-            continue
-        key = (name, tuple(f[1:12]))  # the row without its id (and without ab_variant)
-        if key in in_file_content:
-            if in_file_content[key] == f[0]:
-                dup_exact += 1
+        if loadable(f):
+            by_file.setdefault(name, []).append(f)
+    for name in sent_once:  # in landing order, as the pipeline reads them
+        group_ids = {}
+        for f in by_file.get(name, []):
+            group_ids.setdefault(tuple(f[1:12]), []).append(f[0])  # the row without its id and ab_variant
+        loaded_in_group = Counter()
+        for f in by_file.get(name, []):
+            key = tuple(f[1:12])
+            if f[0] in loaded_ids:  # what the pipeline skips: an id it has already loaded
+                dup_value += value(f)
+                if group_ids[key].count(f[0]) > 1:
+                    dup_exact += 1
+                elif len(group_ids[key]) > 1:
+                    dup_recycled += 1
+                else:
+                    dup_other += 1
             else:
-                dup_recycled += 1
-            dup_value += value(f)
-        elif f[0] in first_id:
-            dup_id += 1
-            dup_value += value(f)
-        else:
-            in_file_content[key] = f[0]
-        first_id.add(f[0])
+                loaded_ids.add(f[0])
+                loaded_in_group[key] += 1
+        double_loaded += sum(n - 1 for n in loaded_in_group.values() if n > 1)
     print(
-        f"- exact copies in the same file: {dup_exact}; the same event under a recycled id (identical to a row in "
-        f"its file apart from the id): {dup_recycled}; an earlier event_id with other content: {dup_id}; "
-        f"purchase value they would add: GHS {dup_value:,.2f}"
+        f"- skipped as duplicates (an id already loaded): {dup_exact + dup_recycled + dup_other}: "
+        f"{dup_exact} exact copies in the same file, {dup_recycled} copies of a row in the same file under a "
+        f"recycled id, {dup_other} with other differences; purchase value they would add: GHS {dup_value:,.2f}"
+    )
+    print(
+        f"- rows loaded although another loaded row in the same file has the same content apart from the id: "
+        f"{double_loaded}. Each is either a genuine repeat (the same shopper, product and second) or a copy under a "
+        f"recycled id whose first row was quarantined; the feed does not say which"
     )
     replay_rows = [r for r in rows if r[3]]
     replay_value = sum(value(f) for _, _, f, _ in replay_rows)

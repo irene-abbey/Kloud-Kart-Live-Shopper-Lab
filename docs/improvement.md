@@ -1,33 +1,46 @@
-# Improvement: keep the landing folder small, so the feed stays fresh all day
+# Improvement: a live signal when carts stop turning into purchases
 
 ## The problem it solves
 
-Every round, Spark lists the whole landing folder to find new files. The folder only grew, so the listing got slower all day: 262 files took 2.7 seconds to list, 1,260 files 4 to 7 seconds, even in rounds with nothing new. At today's rate a day leaves about 28,800 files. Long before evening, listing alone would take longer than Nana's 30-second promise, at ordinary traffic, with no surge. The brief did not ask for this; the load test found it.
+The example Nana keeps raising is last month's phone accessories sale: shoppers added to cart without checking out, a clear sign the discount was not enough, and nobody saw it in time. The scoreboard shows views, cart adds and purchases per category per minute, but spotting "carts are not converting" from raw minute counts, during a busy sale, means someone doing arithmetic in their head on numbers that jump about from minute to minute. The brief asks for the scoreboard; it does not ask for the signal Nana actually needed.
 
 ## What I built
 
-Once a batch is committed to PostgreSQL, Spark moves its files into an archive folder (`cleanSource=archive`, under `checkpoints/archive/`). The landing folder now holds only files still to be processed. The same applies to the scoreboard's handover files. `reconcile.py` counts the landing folder and the archive together, so the proof that every row is accounted for still covers every file, and the re-upload drill reads from the archive.
+A view, `scoreboard_conversion`, in the analysts' database (`jobs/sql/schema.sql`). For each category and minute it shows:
 
-## What it is worth to the people who use the tables
+- cart adds and purchases over the last 15 minutes;
+- purchases per cart add over those 15 minutes, and the same category's usual rate over the day before;
+- a signal: **carts not converting** when the last 15 minutes' rate is under half the usual rate, **normal** otherwise, and **too few cart adds to judge** when there were fewer than 20 cart adds in the 15 minutes or fewer than 100 in the day before, so a quiet category is never flagged on a handful of shoppers.
 
-- **For Nana:** the 30-second promise holds at 6 pm as well as at 9 am. Without it, the shop's busiest evening hours would also be its stalest.
-- **For whoever is on call:** no slow decline to chase. The alert fires for real problems, not for a folder that grew.
-- **For Finance:** nothing changes in the numbers; the files are kept, only moved.
+It reads `scoreboard_live`, so it moves with the scoreboard when a new version is switched in, and it costs nothing to run until someone looks at it. An analyst asks:
+
+```sql
+SELECT category, cart_adds_15m, purchases_15m, purchases_per_cart_add, usual_purchases_per_cart_add, signal
+FROM scoreboard_conversion
+WHERE minute_start = (SELECT max(minute_start) FROM scoreboard_conversion);
+```
+
+## What it is worth
+
+- **For Nana:** the question she could not answer last month, "are people buying what they put in their carts?", answered per category while the sale is still running, in time to change the discount.
+- **For the analyst watching the scoreboard:** one column to watch instead of three, and no false alarm from a quiet category.
+- **For the fashion sale five weeks out:** the trial's success is judged on that sale; this is the view that shows whether its discount is working.
 
 ## Evidence
 
-- **Load test at 500 events a second:** worst delay 35.0 s before (failed), 23.4 s after (keeps up).
-- **Breaking point:** between 160 and 500 events a second before; between 500 and 1,000 after.
-- **Correctness after the change:** `reconcile.py` passed all 7 checks on the official run: 23,233 rows read = 15,287 loaded + 7,858 duplicates + 88 quarantined, across 298 files in the landing folder and archive.
+`jobs/sql/test_conversion.sql` runs against the real view inside a transaction that it rolls back, so it leaves nothing behind. It fills one made-up category with a steady day (10 cart adds and 4 purchases a minute), then stops purchases entirely from 23:50 while cart adds carry on, and lists the last 15 minutes. Run on 20 December 2026 against the trial database:
+
+- 23:45 to 23:56: purchases per cart add fall from 0.400 to 0.213 as the minutes without purchases enter the 15-minute window; signal **normal**.
+- **23:57: 0.187 against the usual 0.400, under half: signal carts not converting**, 7 minutes after purchases stopped, and it stays on to 23:59.
+
+So during a sale, a category whose shoppers stop checking out is flagged within minutes, and a single slow minute is not.
 
 ## What it cost
 
-- About an hour to build and test, and one clean restart of the job.
-- 10 of about 190 scoreboard handover files could not be moved on the shared Windows folder. Harmless (they were already counted and are not read again), but noted.
-- The archive still grows: it is storage, not something Spark lists each round.
+- About an hour: one SQL view and its test.
+- Its thresholds (half the usual rate, 20 and 100 cart adds) are judgements, not measured truths. Halving is a large drop on purpose: during a sale every number moves, and a smaller threshold would flag ordinary noise. They are easy to change in one place.
+- It compares with the previous day, so it says nothing in the first day of a new category.
 
-## What I would do next
+## Also built beyond the brief, but required in practice
 
-- Put the archive into one folder per day, and delete or compress days older than Finance needs.
-- Move the landing folder from the shared Windows folder to a disk inside Docker, which lists and moves files faster.
-- Add a check to `reconcile.py` that counts files left in the landing folder longer than a few minutes, to catch archiving that stops.
+The landing folder is kept small: once a batch is committed, its files move to an archive folder, so the folder Spark lists every round holds only unprocessed files. Without it, listing alone would break the 30-second promise within hours at normal traffic (262 files took 2.7 seconds to list, 1,260 took 4 to 7 seconds). It is described with its before and after in the latency report, as required work rather than an improvement.

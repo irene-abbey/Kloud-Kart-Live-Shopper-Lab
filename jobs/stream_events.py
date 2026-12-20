@@ -191,8 +191,9 @@ def write_raw(batch: DataFrame, batch_id: int) -> None:
         cur.execute(
             "INSERT INTO batch_log (query_name, batch_id, files, rows_read, rows_loaded, rows_duplicate, "
             "rows_quarantined, first_landed_at, last_landed_at, started_at) "
-            "VALUES ('raw_events', %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
             (
+                settings.RAW_QUERY,
                 batch_id,
                 len({r.source_file for r in rows}),
                 len(rows),
@@ -265,7 +266,7 @@ def main() -> int:
             cur.execute(f"CREATE TABLE IF NOT EXISTS {settings.SCOREBOARD_TABLE} (LIKE scoreboard INCLUDING ALL)")
     source = read_topic(spark) if settings.SOURCE == "kafka" else read_landing(spark)
     raw = (
-        source.writeStream.queryName("raw_events")
+        source.writeStream.queryName(settings.RAW_QUERY)
         .foreachBatch(write_raw)
         .option("checkpointLocation", settings.RAW_CHECKPOINT)
         .trigger(processingTime=settings.RAW_TRIGGER)

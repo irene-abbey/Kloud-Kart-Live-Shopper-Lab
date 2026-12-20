@@ -54,12 +54,12 @@ def main() -> int:
     offsets = latest(os.path.join(settings.RAW_CHECKPOINT, "offsets"))
     commits = latest(os.path.join(settings.RAW_CHECKPOINT, "commits"))
     with db.connect() as conn, conn.cursor() as cur:
-        cur.execute("SELECT max(batch_id) FROM batch_log WHERE query_name = 'raw_events'")
+        cur.execute("SELECT max(batch_id) FROM batch_log WHERE query_name = %s", (settings.RAW_QUERY,))
         logged = cur.fetchone()[0]
         cur.execute(
             "SELECT rows_read, rows_loaded, rows_duplicate, rows_quarantined, committed_at FROM batch_log "
-            "WHERE query_name = 'raw_events' AND batch_id = %s",
-            (offsets,),
+            "WHERE query_name = %s AND batch_id = %s",
+            (settings.RAW_QUERY, offsets),
         )
         in_log = cur.fetchone()
     print(

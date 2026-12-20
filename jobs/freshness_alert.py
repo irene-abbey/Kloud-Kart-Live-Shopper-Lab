@@ -5,8 +5,11 @@ Every few seconds it runs three checks and emails the on-call inbox (Mailpit):
 - raw data: how long the oldest landed file has waited without being committed
   (files in the landing folder newer than the newest file in batch_log). Over
   settings.FRESHNESS_LIMIT_SECONDS it fires.
-- scoreboard: when raw batches are still committing but the scoreboard has not
-  committed for settings.SCOREBOARD_STALE_SECONDS, the board Nana watches has stopped.
+- scoreboard: how long the oldest handover file (the events each raw batch passes to
+  the scoreboard) has waited without the scoreboard committing after it. Over
+  settings.SCOREBOARD_STALE_SECONDS, the board Nana watches has stopped. Measuring
+  waiting input, not time since the last commit, keeps it quiet when the scoreboard
+  simply has nothing new: at start-up, or when a re-upload holds only duplicates.
 - database: when PostgreSQL cannot be reached, nothing can be checked, so that is
   an alert of its own.
 
@@ -42,8 +45,9 @@ FIRST_RESPONSE = {
         "stopped or is stuck. Restart the job; the scoreboard catches up from its handover files."
     ),
     "database": (
-        "First response (runbooks/runbook.md, section 3): check the database container (docker compose ps db). "
-        "The job retries its batch when the database is back; nothing is lost."
+        "First response (runbooks/runbook.md, section 3): check the database container (docker compose ps db) and "
+        "start it. The job stops on a database error; restart it once the database is back. Nothing is lost: the "
+        "failed batch was never committed, and the restart runs it again."
     ),
 }
 
@@ -121,15 +125,26 @@ def waiting_files(newest_committed) -> tuple[float, int]:
     return (time.time() - min(waiting), len(waiting)) if waiting else (0.0, 0)
 
 
+def waiting_handover(board_committed) -> tuple[float, int]:
+    """Seconds the oldest handover file written after the scoreboard's last commit has waited, and how many wait."""
+    done_until = board_committed.timestamp() if board_committed else 0.0
+    if not os.path.isdir(settings.ACCEPTED_DIR):
+        return 0.0, 0
+    waiting = [
+        entry.stat().st_mtime
+        for entry in os.scandir(settings.ACCEPTED_DIR)
+        if entry.name.startswith("batch_") and entry.name.endswith(".json") and entry.stat().st_mtime > done_until
+    ]
+    return (time.time() - min(waiting), len(waiting)) if waiting else (0.0, 0)
+
+
 def read_state(conn):
-    """(newest committed landed time, seconds since the last raw commit, seconds since the last scoreboard commit)."""
+    """(newest committed landed time, the scoreboard's last commit time), from batch_log."""
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT max(last_landed_at) FILTER (WHERE query_name = 'raw_events'), "
-            "extract(epoch FROM clock_timestamp() - max(committed_at) FILTER (WHERE query_name = 'raw_events')), "
-            "extract(epoch FROM clock_timestamp() - max(committed_at) FILTER (WHERE query_name = %s)) "
-            "FROM batch_log",
-            (settings.SCOREBOARD_TABLE,),
+            "SELECT max(last_landed_at) FILTER (WHERE query_name = %s), "
+            "max(committed_at) FILTER (WHERE query_name = %s) FROM batch_log",
+            (settings.RAW_QUERY, settings.SCOREBOARD_TABLE),
         )
         row = cur.fetchone()
     conn.commit()
@@ -145,7 +160,7 @@ def main() -> int:
             try:
                 if conn is None or conn.closed:
                     conn = db.connect()
-                newest, since_raw, since_board = read_state(conn)
+                newest, board_committed = read_state(conn)
                 database.update(False, 0, "", conn)
             except Exception as error:  # noqa: BLE001 - an unreachable database is itself the alert
                 if conn is not None and not conn.closed:
@@ -164,16 +179,12 @@ def main() -> int:
                 f"{settings.FRESHNESS_LIMIT_SECONDS} s limit.",
                 conn,
             )
-            board_stale = (
-                since_raw is not None
-                and float(since_raw) < settings.SCOREBOARD_STALE_SECONDS
-                and (since_board is None or float(since_board) > settings.SCOREBOARD_STALE_SECONDS)
-            )
+            board_delay, handovers = waiting_handover(board_committed)
             board.update(
-                board_stale,
-                float(since_board or 0),
-                f"Raw events are loading, but the scoreboard last committed {float(since_board or 0):.0f} s ago "
-                f"(limit {settings.SCOREBOARD_STALE_SECONDS} s).",
+                board_delay > settings.SCOREBOARD_STALE_SECONDS,
+                board_delay,
+                f"{handovers} batch(es) of loaded events are waiting for the scoreboard; the oldest has waited "
+                f"{board_delay:.0f} s, over the {settings.SCOREBOARD_STALE_SECONDS} s limit.",
                 conn,
             )
             time.sleep(settings.ALERT_CHECK_SECONDS)

@@ -1,10 +1,12 @@
 """Reconcile: prove that every landed row is accounted for, once.
 
-Counts the data lines in every file in the landing folder and in the archive the\njob moves processed files to, then checks:
-1. every file has been processed (the batch log has read as many files);
-2. the rows the job read equal the data lines in the files;
-3. rows read = loaded + duplicates skipped + quarantined;
-4. the tables hold exactly what the batch log says was written;
+Counts the data lines in every file in the landing folder and in the archive the
+job moves processed files to, then checks:
+1. every file has been processed (the folder query's batch log has read as many files);
+2. the rows the folder query read equal the data lines in the files;
+3. rows read = loaded + duplicates skipped + quarantined, over every raw query
+   (the folder's, and the topic's after the queue swap);
+4. the tables hold exactly what the batch logs say was written;
 5. the scoreboard never counts more than the raw table for any category-minute,
    and every shortfall is an event more than settings.LATE_THRESHOLD late.
 
@@ -59,11 +61,14 @@ def main() -> int:
     files, lines = count_landing()
     with db.connect() as conn, conn.cursor() as cur:
         cur.execute(
-            "SELECT coalesce(sum(files), 0), coalesce(sum(rows_read), 0), coalesce(sum(rows_loaded), 0), "
-            "coalesce(sum(rows_duplicate), 0), coalesce(sum(rows_quarantined), 0) "
-            "FROM batch_log WHERE query_name = 'raw_events'"
+            "SELECT coalesce(sum(files) FILTER (WHERE query_name = 'raw_events'), 0), "
+            "coalesce(sum(rows_read) FILTER (WHERE query_name = 'raw_events'), 0), "
+            "coalesce(sum(rows_read), 0), coalesce(sum(rows_loaded), 0), "
+            "coalesce(sum(rows_duplicate), 0), coalesce(sum(rows_quarantined), 0), "
+            "coalesce(sum(rows_read) FILTER (WHERE query_name <> 'raw_events'), 0) "
+            "FROM batch_log WHERE query_name LIKE 'raw_events%'"
         )
-        log_files, read, loaded, duplicates, quarantined = cur.fetchone()
+        log_files, folder_read, read, loaded, duplicates, quarantined, topic_read = cur.fetchone()
         cur.execute("SELECT (SELECT count(*) FROM shopper_events), (SELECT count(*) FROM quarantined_rows)")
         events, quarantine_rows = cur.fetchone()
         cur.execute(SCOREBOARD_GAPS)
@@ -73,7 +78,7 @@ def main() -> int:
 
     checks = [
         ("every landed file processed", log_files == files, f"{files} files landed, {log_files} read"),
-        ("rows read = data lines in the files", read == lines, f"{lines} data lines, {read} read"),
+        ("rows read = data lines in the files", folder_read == lines, f"{lines} data lines, {folder_read} read"),
         (
             "rows read = loaded + duplicates + quarantined",
             read == loaded + duplicates + quarantined,
@@ -92,6 +97,8 @@ def main() -> int:
             f"{events_short} event(s) short of {events}, {events_late} late; scoreboard total {board_total}",
         ),
     ]
+    if topic_read:
+        print(f"The topic query read {topic_read} rows; compare with the topic's message count (runbook, section 9).")
     width = max(len(name) for name, _, _ in checks)
     for name, ok, detail in checks:
         print(f"{'PASS' if ok else 'FAIL'}  {name.ljust(width)}  {detail}")
