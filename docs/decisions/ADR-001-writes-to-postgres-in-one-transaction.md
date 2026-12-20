@@ -29,7 +29,7 @@ If the job dies before the commit, PostgreSQL undoes the whole batch and Spark r
 
 - A kill at any moment leaves either the whole batch or none of it. Proven in the stop-and-restart run: `reconcile.py` passed all 7 checks afterwards.
 - The batch is collected to the driver to be written with one connection. Fine at today's 26 events a second and tested to 500; a very large batch would need the write spread across Spark's workers.
-- The batch log is written in the same transaction as the data, so latency and row counts can never disagree with what is in the tables.
+- The batch log is written in the same transaction as the data, so latency and row counts cannot disagree with what is in the tables. Its key is the query's name, the id Spark keeps in the query's checkpoint and the batch number, so even a deleted and recreated checkpoint, which numbers batches from 0 again, never has its log rows refused as repeats (until 20 December the key had no query id, and such a reset would have dropped every new batch's row).
 
 ## What this survives
 

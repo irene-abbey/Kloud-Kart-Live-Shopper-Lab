@@ -6,7 +6,7 @@
 
 ## Context
 
-Events arrive late (data findings 5): in the official run 95% within 30 seconds, 543 between 1 and 30 minutes, and 64 more than an hour late, all from the previous day. The scoreboard counts per category per minute of event time, so it must decide how long to keep a minute open. Keeping minutes open costs memory and delays the final count; closing them too early loses real events.
+Events arrive late (data findings, finding 9): in the official run 95.3% within 30 seconds, 546 between 1 and 30 minutes, none between 30 and 60, and 64 more than an hour late (14 from the same calendar day as their file, 50 from an earlier day). The scoreboard counts per category per minute of event time, so it must decide how long to keep a minute open. Keeping minutes open costs memory and delays the final count; closing them too early loses real events.
 
 ## Decision
 
@@ -17,7 +17,7 @@ Events arrive late (data findings 5): in the official run 95% within 30 seconds,
 
 ## Alternatives considered
 
-- **10 minutes.** Less memory, but would leave off part of the 543 events late by 1 to 30 minutes: real current activity missing from a live view.
+- **10 minutes.** Less memory, but would leave off part of the 546 events late by 1 to 30 minutes: real current activity missing from a live view.
 - **2 hours or more.** Would count the hours-late events, but those are from yesterday; a live board showing yesterday's minutes changing helps no one, and state would grow 4 times.
 - **No watermark.** State grows forever and the job eventually runs out of memory. Rejected.
 

@@ -26,7 +26,7 @@ For whoever is on call, starting cold. Every command runs in PowerShell in the r
 
 - **Stop the job:** press Ctrl+C once in window 2. It prints `Stopping both queries.` and returns to the prompt. Progress is kept in `checkpoints/`; files that land while it is stopped wait in `landing/` and are read on restart.
 - **Stop the alert:** `docker stop kloudkart_alert`. Start it again with `docker start kloudkart_alert`.
-- **Never `docker compose stop spark`, `kill spark` or `restart spark`.** The alert and any feed run in containers made from the `spark` service, so those commands stop them too, silently (found in the Drill 1 rehearsal, `postmortems/postmortem.md`). To stop or kill only the job's container, name it: `docker stop kloud-kart-live-shopper-lab-spark-1`. `docker compose start spark` is safe: it starts only the job's container.
+- **Never `docker compose stop spark`, `kill spark` or `restart spark`.** The alert and any feed run in containers made from the `spark` service, so those commands stop them too, silently (found in the Drill 1 rehearsal, `postmortems/postmortem.md`). To stop or kill only the job's container, name it: `docker stop kloud-kart-live-shopper-lab-spark-1`. The name comes from `COMPOSE_PROJECT_NAME` in `.env` (copied from `.env.example`), so it is the same whatever the repository's folder is called. `docker compose start spark` is safe: it starts only the job's container.
 - **Is the alert alive?** `docker logs --tail 5 kloudkart_alert` shows its last messages; `docker ps --filter name=kloudkart_alert` shows it running.
 - **Is it fresh?**
   ```
@@ -95,7 +95,10 @@ A change to how the scoreboard counts cannot reuse its checkpoint: the saved sta
 **Route A: the same columns, counted differently** (another window length, a different late-data cut-off). The new version rebuilds the day from the handover files.
 
 1. **Note the time and announce it.** The live board keeps showing the old version until step 7.
-2. **Stop the job** (Ctrl+C in window 2). Files that land meanwhile wait; the alert may fire, which is expected.
+2. **Stop the job** (Ctrl+C in window 2). Files that land meanwhile wait; the alert may fire, which is expected. Then confirm no copy of the job is left; this must print nothing (two jobs on one checkpoint can plan the same batch):
+   ```
+   docker compose exec spark pgrep -af stream_events
+   ```
 3. **Make the code change** in `jobs/stream_events.py` or `jobs/settings.py`, and commit it.
 4. **Put the history back for the new version.** Spark moved every counted handover file to the archive; the new version must read them all:
    ```
@@ -109,9 +112,10 @@ A change to how the scoreboard counts cannot reuse its checkpoint: the saved sta
    Its first round reads every handover file and rebuilds the history, then it carries on live. On a full day (about 28,000 handover files on the shared Windows folder) that first round takes minutes, and raw loading waits behind it; use route B if the day is long.
 6. **Prove the new version.** When the backlog has cleared:
    ```
-   docker compose exec -e SCOREBOARD_VERSION=2 spark python3 /opt/kloudkart/jobs/reconcile.py
+   docker compose exec -e SCOREBOARD_VERSION=2 -e SCOREBOARD_WINDOW="5 minutes" spark python3 /opt/kloudkart/jobs/reconcile.py
+   Get-Content jobs\sql\compare_scoreboard_versions.sql | docker compose exec -T db psql -U kloudkart -d kloudkart
    ```
-   All 7 checks must pass against `scoreboard_v2`. Its total can be higher than the old board's by the very late events: the rebuild happens in one first round, before the late-data cut-off exists.
+   Give `reconcile.py` the same `SCOREBOARD_WINDOW` as the job, or it compares 1-minute raw counts with the new board's longer windows. All 7 checks must pass against `scoreboard_v2`. The comparison sums the old board into the new windows: every window must match, or be higher by events the old board left out as over 30 minutes late (the query is written for a 5-minute change; edit its interval for another). Its total can be higher than the old board's by the very late events: the rebuild happens in one first round, before the late-data cut-off exists.
 7. **Switch readers over in one statement**, then confirm:
    ```
    docker compose exec db psql -U kloudkart -d kloudkart -c "create or replace view scoreboard_live as select * from scoreboard_v2"
@@ -119,6 +123,11 @@ A change to how the scoreboard counts cannot reuse its checkpoint: the saved sta
    ```
    The old `scoreboard` table and its checkpoint stay as they are until the new version has run a full day, so the switch can be reversed by pointing the view back. The job never moves the view back on a restart.
 8. **From now on** every start of the job must include `-e SCOREBOARD_VERSION=2`.
+9. **To switch back** instead: point the view at `scoreboard` again (step 7, with `scoreboard`), stop version 2, confirm it has stopped (step 2), and start the job without `SCOREBOARD_VERSION`. Then return the restored handover files to the archive. Version 1 has already counted them and skips them, but lists them every round, which costs seconds each time (the log shows `Listed N file(s)`); `--back` moves only the files the running version's checkpoint has counted:
+   ```
+   docker compose exec spark python3 /opt/kloudkart/jobs/restore_handover.py --back --dry-run
+   docker compose exec spark python3 /opt/kloudkart/jobs/restore_handover.py --back
+   ```
 
 **Route B: new columns** (split by device, add revenue). The handover files hold only event id, time, type and category, so the new version cannot rebuild from them, and `scoreboard_live` cannot switch to a table of another shape with `create or replace`. History comes from the raw table instead, with one SQL statement, and the stream takes over from a cut-over minute.
 
@@ -145,7 +154,7 @@ A checkpoint is the job's memory of where it is. Deleting the wrong one does not
 - **Never delete `checkpoints/` as a whole.** It also holds the archive of processed feed files (`checkpoints/archive/`), the only copy of the source, and the scoreboard's handover files, the only way to rebuild the board.
 - **Never delete anything while the job runs.**
 - **Never delete the live scoreboard's checkpoint** (`checkpoints/scoreboard/`, or the current version's). The board replaces each minute's counts with what Spark holds; a new, empty state would write partial counts over full ones. Ship a new version instead (section 7).
-- **The raw query's checkpoint** (`checkpoints/raw_events/`): only when it is damaged and the job cannot start, with the job stopped. Spark then reads every file still in `landing/` again (processed files are already archived); rows already loaded are skipped by their keys. Its batch numbers start again at 0. That once would have clashed with old handover files and left new events off the scoreboard; handover files now carry the query's id in their names, so a new numbering cannot match an old file. Run the reconciliation afterwards.
+- **The raw query's checkpoint** (`checkpoints/raw_events/`): only when it is damaged and the job cannot start, with the job stopped. Spark then reads every file still in `landing/` again (processed files are already archived); rows already loaded are skipped by their keys. Its batch numbers start again at 0. That once would have clashed with old handover files and left new events off the scoreboard; handover files now carry the query's id in their names, and `batch_log` keys each row by query name, query id and batch number, so a new numbering matches neither an old file nor an old log row. Run the reconciliation afterwards.
 - **A retired scoreboard version's checkpoint** (for example `checkpoints/scoreboard/` after a full day on version 2): safe once readers have moved and the switch is not going to be reversed.
 
 ## 9. The queue swap: reading a topic instead of the folder

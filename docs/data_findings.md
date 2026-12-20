@@ -6,13 +6,20 @@ The feed is usable, but not as it arrives: 12 problems would change Nana's numbe
 
 All counts are from the official run (cohort `cohort_1`, 16 December 2026: a clean start, the 10-minute feed, then the re-upload), recomputed from the raw files that run read by `jobs/findings_evidence.py` (`docs/evidence/findings_counts.md`). The script checks that the rows it reads equal the rows the job read: 298 files and 23,233 rows, a match. Money is the purchase value the rows carry (quantity times price, in cedis), so each finding says how far it would move purchase revenue. Purchase value sent once, cleaned: **GHS 985,223.47**.
 
-The findings are grouped by kind. Ranked by how much purchase revenue each would move if uncaught, the five that matter most are:
+All 12, ranked by danger to revenue: first by the purchase value each would move if uncaught, then, where the value cannot be priced, by how many rows it touches. The details follow, grouped by kind.
 
 1. **Purchases under other spellings** (finding 5): GHS 509,742.48 of purchases missed by a count on `purchase` alone, more than half.
-2. **Prices in pesewas** (finding 7): GHS 4,960.86 of purchases would read as GHS 496,086.00, adding GHS 491,125.14.
+2. **Prices in pesewas, and unreadable prices** (finding 7): GHS 4,960.86 of purchases would read as GHS 496,086.00, adding GHS 491,125.14; 108 more prices unreadable.
 3. **Whole files re-uploaded** (finding 2): GHS 390,216.41 counted a second time.
 4. **The same event twice in a file** (finding 1): GHS 9,447.20 counted twice.
 5. **Events over 30 minutes late** (finding 9): GHS 2,458.68 off the live scoreboard, though kept in the raw table.
+6. **Category text wrong for the product** (finding 6): GHS 332.13 of purchases credited to the wrong category.
+7. **Unreadable and day-first times** (finding 4): 48 rows unplaceable, 253 that a month-first reading would move by months.
+8. **Missing or unknown products, sessions and quantities** (finding 11): 261 rows whose value or funnel step cannot be trusted.
+9. **Rows cut short** (finding 10): 40 rows whose values would shift into the wrong columns.
+10. **Files without a header, and an extra column** (finding 3): 7 files that would lose their first event, 2 that would break a fixed reader.
+11. **Files that appear before they are complete** (finding 12): none read part-written in these runs, but each one would lose rows silently.
+12. **A region added to the city** (finding 8): 34 rows placed in the wrong region; no revenue effect.
 
 ## Reconciliation
 

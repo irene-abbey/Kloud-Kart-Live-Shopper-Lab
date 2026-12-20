@@ -103,10 +103,13 @@ def create_tables() -> None:
 
 
 def raw_query_id() -> str:
-    """The raw query's id, from its checkpoint. It stays the same across restarts and changes when the
-    checkpoint is deleted, so it tells one numbering of batches from the next."""
-    with open(os.path.join(settings.RAW_CHECKPOINT, "metadata"), encoding="utf-8") as fh:
-        return json.loads(fh.readline())["id"][:8]
+    """The raw query's id, from its checkpoint (settings.checkpoint_query_id)."""
+    return settings.checkpoint_query_id(settings.RAW_CHECKPOINT)
+
+
+def scoreboard_checkpoint() -> str:
+    """The scoreboard version's checkpoint folder."""
+    return os.path.join(settings.CHECKPOINT_DIR, settings.SCOREBOARD_TABLE)
 
 
 def _copy(cur, table: str, columns: list[str], rows: list[tuple]) -> None:
@@ -189,11 +192,12 @@ def write_raw(batch: DataFrame, batch_id: int) -> None:
         )
         quarantined = cur.rowcount
         cur.execute(
-            "INSERT INTO batch_log (query_name, batch_id, files, rows_read, rows_loaded, rows_duplicate, "
+            "INSERT INTO batch_log (query_name, query_id, batch_id, files, rows_read, rows_loaded, rows_duplicate, "
             "rows_quarantined, first_landed_at, last_landed_at, started_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
             (
                 settings.RAW_QUERY,
+                raw_query_id(),
                 batch_id,
                 len({r.source_file for r in rows}),
                 len(rows),
@@ -244,9 +248,16 @@ def write_scoreboard(batch: DataFrame, batch_id: int) -> None:
             rows,
         )
         cur.execute(
-            "INSERT INTO batch_log (query_name, batch_id, files, rows_read, rows_loaded, rows_duplicate, "
-            "rows_quarantined, started_at) VALUES (%s, %s, 0, %s, %s, 0, 0, %s) ON CONFLICT DO NOTHING",
-            (settings.SCOREBOARD_TABLE, batch_id, len(rows), len(rows), started),
+            "INSERT INTO batch_log (query_name, query_id, batch_id, files, rows_read, rows_loaded, rows_duplicate, "
+            "rows_quarantined, started_at) VALUES (%s, %s, %s, 0, %s, %s, 0, 0, %s) ON CONFLICT DO NOTHING",
+            (
+                settings.SCOREBOARD_TABLE,
+                settings.checkpoint_query_id(scoreboard_checkpoint()),
+                batch_id,
+                len(rows),
+                len(rows),
+                started,
+            ),
         )
 
 
@@ -277,7 +288,7 @@ def main() -> int:
         .writeStream.queryName("scoreboard")
         .outputMode("update")
         .foreachBatch(write_scoreboard)
-        .option("checkpointLocation", os.path.join(settings.CHECKPOINT_DIR, settings.SCOREBOARD_TABLE))
+        .option("checkpointLocation", scoreboard_checkpoint())
         .trigger(processingTime=settings.SCOREBOARD_TRIGGER)
         .start()
     )

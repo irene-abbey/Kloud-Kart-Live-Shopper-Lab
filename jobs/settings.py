@@ -4,6 +4,7 @@ Paths and database details come from the environment that docker-compose.yml
 sets from .env, so no password or machine-specific path is written in code.
 """
 
+import json
 import os
 
 # Container-side folders (docker-compose.yml mounts them).
@@ -19,6 +20,15 @@ KAFKA_TOPIC = os.environ.get("KAFKA_TOPIC", "shopper-events")
 # The raw query's name in batch_log and its checkpoint folder: raw_events, or raw_events_kafka.
 RAW_QUERY = "raw_events" if SOURCE == "folder" else f"raw_events_{SOURCE}"
 RAW_CHECKPOINT = os.path.join(CHECKPOINT_DIR, RAW_QUERY)
+
+
+def checkpoint_query_id(checkpoint: str) -> str:
+    """The id Spark keeps in a query's checkpoint. It stays the same across restarts and changes
+    when the checkpoint is deleted, so it tells one numbering of batches from the next."""
+    with open(os.path.join(checkpoint, "metadata"), encoding="utf-8") as fh:
+        return json.loads(fh.readline())["id"][:8]
+
+
 # Events newly loaded by the raw query, one file per batch, for the scoreboard
 # to count. Kept beside the checkpoints, so it moves with them.
 ACCEPTED_DIR = os.environ.get("ACCEPTED_DIR", os.path.join(CHECKPOINT_DIR, "accepted_events"))
@@ -32,8 +42,8 @@ RAW_TRIGGER = os.environ.get("RAW_TRIGGER", "5 seconds")
 SCOREBOARD_TRIGGER = os.environ.get("SCOREBOARD_TRIGGER", "20 seconds")
 
 # Late data: how long the scoreboard keeps a minute open for late events.
-# Measured in the feed: 94.5% of events land within 30 seconds, the late ones
-# within 25 minutes, and 0.4% hours later (see docs/data_findings.md, finding 4).
+# Measured in the official run: 95.3% of events land within 30 seconds, 546 between 1 and 30
+# minutes, none between 30 and 60, and 64 (0.4%) over an hour later (docs/data_findings.md, finding 9).
 LATE_THRESHOLD = "30 minutes"
 SCOREBOARD_WINDOW = os.environ.get("SCOREBOARD_WINDOW", "1 minute")
 

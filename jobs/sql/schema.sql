@@ -92,8 +92,11 @@ FROM rolling;
 -- One row per micro-batch of each query: what came in, what went where, and
 -- how long the newest file waited. Latency, the freshness alert and the load
 -- test all read this table.
+-- query_id is the id Spark keeps in the query's checkpoint: if a checkpoint is ever deleted,
+-- batch numbers start again at 0 under a new id, so the key never collides with old rows.
 CREATE TABLE IF NOT EXISTS batch_log (
     query_name        text NOT NULL,
+    query_id          text NOT NULL DEFAULT '',
     batch_id          bigint NOT NULL,
     files             integer NOT NULL,
     rows_read         integer NOT NULL,
@@ -104,8 +107,21 @@ CREATE TABLE IF NOT EXISTS batch_log (
     last_landed_at    timestamptz,
     started_at        timestamptz NOT NULL,
     committed_at      timestamptz NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY (query_name, batch_id)
+    PRIMARY KEY (query_name, query_id, batch_id)
 );
+
+-- Tables made before query_id existed: add it (their rows keep '') and widen the key.
+ALTER TABLE batch_log ADD COLUMN IF NOT EXISTS query_id text NOT NULL DEFAULT '';
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'batch_log_pkey' AND pg_get_constraintdef(oid) LIKE '%query_id%'
+    ) THEN
+        ALTER TABLE batch_log DROP CONSTRAINT batch_log_pkey;
+        ALTER TABLE batch_log ADD PRIMARY KEY (query_name, query_id, batch_id);
+    END IF;
+END $$;
 
 -- Landed-to-queryable time per batch, in seconds, for the oldest file in it.
 CREATE OR REPLACE VIEW batch_latency AS

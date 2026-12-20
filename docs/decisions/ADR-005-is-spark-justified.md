@@ -8,7 +8,7 @@
 
 ## Context
 
-Nana asked whether Kloud Kart has "big data". Every figure below was measured in the lab's Spark container, limited to 2 CPUs and 4 GB, on a laptop with an 11th-generation Intel Core i7-1165G7 (4 cores, 8 threads) and 23.7 GB of memory, through Docker Desktop on Windows (`docs/latency_report.md`; the load-test rows are in `docs/evidence/load_test_2026-12-20.md`, and the container's CPU and memory during the last two steps in `docs/evidence/load_test_stats_2026-12-20.csv`).
+Nana asked whether Kloud Kart has "big data". Every figure below was measured in the lab's Spark container, limited to 2 CPUs and 4 GB, on a laptop with an 11th-generation Intel Core i7-1165G7 (4 cores, 8 threads) and 23.7 GB of memory, through Docker Desktop on Windows (`docs/latency_report.md`; the load-test rows are in `docs/evidence/load_test_2026-12-20.md`, and the container's CPU and memory during the last two steps in `docs/evidence/load_test_stats_2026-12-20.txt`).
 
 ### How much traffic there is: the brief and the feed disagree
 
@@ -30,6 +30,7 @@ Each step ran the generator at the asked rate for 2 minutes under its own cohort
 
 - **16 December:** 26 events a second, worst delay 7.5 s; 80, 9.8 s; 160, 13.4 s; all kept up. 500 failed (worst 35.0 s) before processed files were moved out of the landing folder (latency report, Before / after); after that change, 160 took 12.5 s, 300 took 14.0 s and **500 took 23.4 s: kept up**. 1,000 did not: worst 89.8 s, with 267 files still waiting when the step ended.
 - **20 December, to narrow the break:** **550 events a second, worst 30.9 s; 600, worst 34.8 s.** Neither kept up, though both read every row by the end, so the job falls behind gradually rather than failing.
+- **20 December evening, final code, conditions:** the job running (500 step: 8 minutes after its start; an earlier try 45 seconds after a start ran at 31.8 s worst and is not counted), no feed, the laptop otherwise idle apart from Docker Desktop. **500 events a second, worst 25.9 s: kept up**, 2.5 s slower than on 16 December. **160 events a second held for 10 minutes: worst 22.5 s**, against 12.5 s for 2 minutes on 16 December. The final code is slower at every rate measured: the normal feed's worst delay rose from 11.3 s to 17.8 s. The cause was not investigated; the breaking point is still between 500 and 550 (`docs/evidence/load_test_2026-12-20.md`).
 - **What ran out:** during the 550 and 600 steps the Spark container used up to 195% CPU, both of its 2 CPUs full, while its memory stayed between 1.15 and 1.36 GB of 4 GB. PostgreSQL never went above 37% of one CPU and 129 MB. The limit is the Spark container's CPU, not memory and not the database.
 
 ### What Spark actually does in this job
@@ -44,7 +45,7 @@ The raw query collects each micro-batch to the driver (`write_raw` calls `collec
 
 ## Alternatives considered
 
-- **The simple loader, given a fair hearing.** At today's 26 events a second it parses about 80 rows every 3 seconds. Spark's own write path already runs in one Python process at the speed shown above, so a loader doing the same work without job planning would have at least Spark's ceiling, lower delay at normal traffic, and a fraction of the memory (Spark held at most 1.36 GB of 4 GB under load). What it costs: the scoreboard's window and late-data handling written by hand in SQL, and its own record of processed files. Not measured here; the estimate rests on Spark's measured write path, which is the same code a loader would run.
+- **The simple loader, given a fair hearing.** At today's 26 events a second it parses about 80 rows every 3 seconds. Its writing would be the same code as Spark's write path (one transaction per batch, keyed inserts), and it would need a fraction of the memory (Spark held at most 1.36 GB of 4 GB under load). Its parsing would not: in this pipeline the parsing runs in Spark's JVM on both CPUs, and a loader in plain Python would do it on one core, likely several times slower per row. So its ceiling is not known and may be well below Spark's 500 events a second; at today's 26 and at 160 (tripled traffic with a flash sale) it has a wide margin either way. What it costs: the scoreboard's window and late-data handling written by hand in SQL, and its own record of processed files. Not built or measured; the verdict below rests on the volumes it would have to carry, not on its speed.
 - **Spark, as built.** Proven to 500 events a second on 2 CPUs with every guarantee. Earns its cost only where one process cannot: spreading parsing and writing over several machines, reading many queue partitions in parallel, or keeping large windowed state.
 - **A cluster.** Not considered further: nothing measured approaches one machine's limit at the volumes in question.
 
@@ -56,7 +57,7 @@ The raw query collects each micro-batch to the driver (`write_raw` calls `collec
 
 ## What this survives
 
-- **Tripled traffic:** yes, for both designs; measured for Spark at 160 events a second (reading 1).
+- **Tripled traffic:** yes for Spark, measured at 160 events a second (reading 1); expected for the simple loader at that rate, not measured.
 - **A swap to a queue:** Spark reads the topic with a changed source and the same writes (ADR-006); the simple loader would need a Kafka client and its own offset tracking, which is the one place Spark saves real work.
 
 **Recommendation, 20 December 2026:** run the trial and the fashion sale on the Spark job as built. In the two weeks after the sale, measure the simple loader at the same steps; switch to it if it meets the same targets, and keep Spark only if the feed is moving to a multi-partition queue.

@@ -23,7 +23,7 @@ Duplicates come in three forms (data findings 1 and 2): exact copies in a file, 
 
 - Proven: re-uploads of 2,291 and 7,676 rows changed nothing in the raw table or the scoreboard.
 - `reconcile.py` checks it after every run: the scoreboard never counts more than raw for any category-minute.
-- If a recycled id pointed at an event that was itself quarantined, its copy would load once as new. Not seen in the data; `reconcile.py` would not catch it, so it is listed under Could not verify in the findings.
+- If a recycled id pointed at an event that was itself quarantined, its copy would load once as new, and `reconcile.py` would not catch it. It may have happened: 3 loaded rows in the official run have the same content as another row in their file apart from the id, and each is either a genuine repeat or such a copy (data findings, finding 1). The feed cannot tell which, so it is listed under Could not verify; at most 3 events in 15,557.
 
 ## What this survives
 

@@ -53,13 +53,18 @@ def files_of(batch: int) -> list[str]:
 def main() -> int:
     offsets = latest(os.path.join(settings.RAW_CHECKPOINT, "offsets"))
     commits = latest(os.path.join(settings.RAW_CHECKPOINT, "commits"))
+    # Only this checkpoint's batches: a deleted and recreated checkpoint numbers its batches from 0 again.
+    query_id = settings.checkpoint_query_id(settings.RAW_CHECKPOINT)
     with db.connect() as conn, conn.cursor() as cur:
-        cur.execute("SELECT max(batch_id) FROM batch_log WHERE query_name = %s", (settings.RAW_QUERY,))
+        cur.execute(
+            "SELECT max(batch_id) FROM batch_log WHERE query_name = %s AND query_id = %s",
+            (settings.RAW_QUERY, query_id),
+        )
         logged = cur.fetchone()[0]
         cur.execute(
             "SELECT rows_read, rows_loaded, rows_duplicate, rows_quarantined, committed_at FROM batch_log "
-            "WHERE query_name = %s AND batch_id = %s",
-            (settings.RAW_QUERY, offsets),
+            "WHERE query_name = %s AND query_id = %s AND batch_id = %s",
+            (settings.RAW_QUERY, query_id, offsets),
         )
         in_log = cur.fetchone()
     print(

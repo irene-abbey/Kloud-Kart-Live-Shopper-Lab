@@ -8,7 +8,8 @@ INSERT INTO scoreboard (category, minute_start, views, cart_adds, purchases)
 SELECT 'TEST category', timestamptz '2030-01-01 00:00' + make_interval(mins => g), 100, 10,
        CASE WHEN g >= 1430 THEN 0 ELSE 4 END
 FROM generate_series(0, 1439) AS g;
-SELECT minute_start, cart_adds_15m, purchases_15m, purchases_per_cart_add, usual_purchases_per_cart_add, signal
+SELECT minute_start, cart_adds_15m, purchases_15m,
+       purchases_per_cart_add, usual_purchases_per_cart_add, signal
 FROM scoreboard_conversion
 WHERE category = 'TEST category' AND minute_start >= timestamptz '2030-01-01 23:45'
 ORDER BY minute_start;
